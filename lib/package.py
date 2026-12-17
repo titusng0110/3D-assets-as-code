@@ -8,28 +8,45 @@ from zipfile import ZipFile, ZipInfo
 import bpy
 import numpy as np
 
+from lib.baking import bake
 from lib.glb import GLB_HEADER, read_glb_json
-from lib.surfaces import bake
+from surfaces import FINISHES
 
 
-def _tangents(doc, binary):
+def _prepare_geometry(doc, binary):
     """Accumulate UV derivatives in index order. Blender's parallel tangent reduction
     can round the same vertex differently between builds on large meshes.
     """
-    def array(index, width):
+    def offset(index):
         accessor = doc["accessors"][index]
         view = doc["bufferViews"][accessor["bufferView"]]
+        return view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+
+    def array(index, width):
+        accessor = doc["accessors"][index]
         dtype = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[accessor["componentType"]]
-        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-        return np.frombuffer(binary, dtype, accessor["count"] * width, start).reshape(-1, width)
+        return np.frombuffer(binary, dtype, accessor["count"] * width, offset(index)).reshape(-1, width)
 
     data = bytearray(binary)
     for mesh in doc.get("meshes", []):
         for prim in mesh["primitives"]:
             attr = prim["attributes"]
+            if "_DETAIL" in attr:
+                # One aligned vertex word. R = accessibility, G = wear, BA = 0, 255.
+                index = attr["_DETAIL"]
+                accessor = doc["accessors"][index]
+                packed = array(index, 1).astype("<u4")
+                start = offset(index)
+                data[start:start+packed.nbytes] = (packed | 0xff000000).tobytes()
+                accessor.update(componentType=5121, normalized=True, type="VEC4")
+            tri = array(prim["indices"], 1).reshape(-1, 3)
+            # Bevel can emit replacement faces in pointer order. Stabilise the
+            # triangle list before accumulating tangents, preserving winding.
+            start = offset(prim["indices"])
+            tri = tri[np.lexsort(tri.T[::-1])]
+            data[start:start+tri.nbytes] = tri.tobytes()
             if "TEXCOORD_0" not in attr:
                 continue
-            tri = array(prim["indices"], 1).reshape(-1, 3)
             pos = array(attr["POSITION"], 3).astype(float)
             uv = array(attr["TEXCOORD_0"], 2).astype(float)
             normal = array(attr["NORMAL"], 3).astype(float)
@@ -65,12 +82,15 @@ def separate(path):
     """Keep primitive order intact. Return the detached appearance."""
     with path.open("rb") as stream:
         doc = read_glb_json(stream, path.stat().st_size)
-        binary = _tangents(doc, stream.read()[8:])
+        binary = _prepare_geometry(doc, stream.read()[8:])
     if any(doc.get(k) for k in ("textures", "images", "samplers")):
         raise ValueError("Author maps in the material package only")
     materials = doc.pop("materials", [])
     for mat in materials:
-        surface = bpy.data.materials[mat["name"]].get("surface")
+        source = bpy.data.materials[mat["name"]]
+        if "wearColor" in source:
+            mat["wearColor"] = list(source["wearColor"])
+        surface = source.get("surface")
         if surface:
             mat["surface"] = surface
     bindings = []
@@ -110,7 +130,7 @@ def write_package(path, parts):
     surfaces = {}
     with ZipFile(path, "w") as archive:
         for key in sorted({m["surface"] for m in materials.values() if "surface" in m}):
-            info, images = bake(key)
+            info, images = bake(key, FINISHES[key])
             surfaces[key] = info
             for kind, pixels in images.items():
                 archive.writestr(ZipInfo(info["maps"][kind]["file"]), pixels)

@@ -18,6 +18,7 @@ from lib.geometry import (
     add_ellipsoid, add_lathe, add_loft, add_tube, close_loft, mesh_object,
     polygon_direction, sample_profile,
 )
+from lib.detail import bake_detail
 from lib.lod import export_lods
 from lib.materials import pbr_material
 from lib.transforms import mirror_geometry
@@ -386,7 +387,8 @@ def build_asset(level):
         add_dorsal_spines(mesh, profile, level)
         if level <= 2:
             add_scales(mesh, profile, body_sides, level)
-        mesh_object("Saphira", mesh, materials)
+        dragon = mesh_object("Saphira", mesh, materials)
+        bake_detail([dragon], .19, samples=12, strength=.30)
     finally:
         mesh.free()
 

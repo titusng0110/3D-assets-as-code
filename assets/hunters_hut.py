@@ -13,6 +13,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.geometry import add_cylinder, add_panel, add_tube, bridge_rings, mesh_object
+from lib.detail import bake_detail, edge_wear
 from lib.lod import export_lods
 from lib.materials import pbr_material
 
@@ -288,8 +289,9 @@ def add_firepit(mesh, rng, level):
         rock(mesh, rng, x, y, 0.038, 0.028, 0.024, rng.uniform(0.022, 0.040), rng.uniform(0, tau), 4, level=level)
 
 
-def build_part(name, builder, palette, seed, level) -> bpy.types.Object:
-    materials = [pbr_material(label, hex_color, roughness=roughness, surface=surface)
+def build_part(name, builder, palette, seed, level, wear=None) -> bpy.types.Object:
+    materials = [pbr_material(label, hex_color, roughness=roughness, surface=surface,
+                              wear_color="D3A679" if surface in ("oak", "bark") else None)
                  for label, hex_color, roughness, surface in palette]
     mesh = bmesh.new()
     try:
@@ -304,18 +306,24 @@ def build_part(name, builder, palette, seed, level) -> bpy.types.Object:
                 for loop in face.loops:
                     x, y, z = loop.vert.co
                     loop[uv].uv = (y, -abs(x) * (1 + (2.1/EAVE)**2)**.5)
-        return mesh_object(name, mesh, materials, recalculate_normals=True)
+        obj = mesh_object(name, mesh, materials, recalculate_normals=True)
+        if wear is not None and level == 0:
+            # Select cut ends, never the long facets around each pole.
+            tips = [e for e in mesh.edges if any(f.material_index == 2 for f in e.link_faces)]
+            wear[obj] = edge_wear(mesh, tips, .04, strength=.24, variation=.85)
+        return obj
     finally:
         mesh.free()
 
 
 def build_hut(level=0):
-    build_part("Timber frame and lashings", add_frame, (
+    wear = {}
+    frame = build_part("Timber frame and lashings", add_frame, (
         ("Weathered bark", "76513A", 0.91, "bark"), ("Split timber", "986B43", 0.87, "oak"),
         ("Cut ends", "B28B60", 0.92, None), ("Flax lashings", "C5A772", 0.90, None),
         ("Dark timber", "5A3C2B", 0.95, "oak"),
-    ), seed=21, level=level)
-    build_part("Layered reed thatch", add_thatch, (
+    ), seed=21, level=level, wear=wear)
+    roof = build_part("Layered reed thatch", add_thatch, (
         ("Reed lining", "75613F", 0.98, "reed"), ("Brown reeds", "A7753E", 0.93, "reed"),
         ("Dry reeds", "BC8947", 0.92, "reed"), ("Golden reeds", "C99C59", 0.90, "reed"),
         ("Straw tips", "DCB575", 0.92, "reed"),
@@ -326,6 +334,7 @@ def build_hut(level=0):
         ("Embers", "C3582C", 0.89, None),
     ), seed=126, level=level)
     hearth.location = FIREPIT_POSITION
+    bake_detail([frame, roof, hearth], .36, samples=16, strength=.42, wear=wear)
 
 
 if __name__ == "__main__":

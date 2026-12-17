@@ -12,7 +12,8 @@ from mathutils import Vector
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.geometry import add_ellipsoid, add_loft, add_panel, add_tube, bridge_rings, close_loft, mesh_object, sample_profile
+from lib.geometry import add_ellipsoid, add_loft, add_panel, add_tube, bevel_edges, bridge_rings, close_loft, mesh_object, sample_profile
+from lib.detail import bake_detail, edge_wear
 from lib.lod import export_lods
 from lib.materials import pbr_material
 
@@ -144,8 +145,10 @@ def add_tunic(mesh, level):
     belt = ((0.960, 0, 0.013, 0.177, 0.139), (0.972, 0, 0.013, 0.183, 0.145),
             (1.031, 0, 0.013, 0.181, 0.145), (1.046, 0, 0.013, 0.175, 0.136))
     add_loft(mesh, belt if level < 4 else (belt[0], belt[2]), sides, LEATHER)
-    add_panel(mesh, ((-0.048, -0.139, 0.981), (0.047, -0.139, 0.981), (0.047, -0.139, 1.023),
+    buckle, _ = add_panel(mesh, ((-0.048, -0.139, 0.981), (0.047, -0.139, 0.981), (0.047, -0.139, 1.023),
                  (-0.048, -0.139, 1.023)), (0, 0.012, 0), BRASS)
+    if level == 0:
+        bevel_edges(mesh, [mesh.edges.get((a, b)) for a, b in zip(buckle, buckle[1:]+buckle[:1])], .002)
     if level < 4:
         for side in (-1, 1):
             x = side * 0.158
@@ -293,6 +296,7 @@ def build_knight(level):
     finishes = {TUNIC: "linen", LAPEL: "trim", LINEN: "linen", SHADOW: "linen",
                 LEATHER: "leather", SOLE: "leather", BRASS: "iron"}
     materials = [pbr_material(name, color, surface=finishes.get(i),
+                              wear_color="E5C487" if i == BRASS else None,
                               roughness=.54 if i in (LEATHER, BRASS) else .83, metallic=0.55 if i == BRASS else 0.0)
                  for i, (name, color) in enumerate(palette)]
     knight = bmesh.new()
@@ -302,14 +306,18 @@ def build_knight(level):
         add_tunic(knight, level)
         add_guard(knight, level)
         add_head(knight, level)
-        mesh_object('Jedi knight', knight, materials, recalculate_normals=True)
+        figure = mesh_object('Jedi knight', knight, materials, recalculate_normals=True)
+        wear = {}
+        if level == 0:
+            edges = [e for e in knight.edges if all(f.material_index == BRASS for f in e.link_faces)]
+            wear[figure] = edge_wear(knight, edges, .003, strength=.38)
     finally:
         knight.free()
 
     saber = bmesh.new()
     try:
         add_saber(saber, level)
-        mesh_object('Lightsaber', saber, (
+        weapon = mesh_object('Lightsaber', saber, (
             pbr_material('Blackened hilt', '343941', metallic=0.68, roughness=0.43, surface='iron'),
             pbr_material('Machined emitter', 'ADB9C1', metallic=0.82, roughness=0.38),
             pbr_material('Emitter accent', 'B28B50', metallic=0.65, roughness=0.43),
@@ -318,6 +326,7 @@ def build_knight(level):
         ), pivot=saber_point(0.089))
     finally:
         saber.free()
+    bake_detail([figure, weapon], .092, strength=.36, wear=wear)
 
 
 if __name__ == '__main__':

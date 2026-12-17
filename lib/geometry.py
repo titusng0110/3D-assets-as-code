@@ -6,7 +6,7 @@ from math import cos, floor, hypot, isfinite, sin, tau
 
 import bpy
 import bmesh
-from bmesh.types import BMFace, BMesh, BMVert
+from bmesh.types import BMEdge, BMFace, BMesh, BMVert
 from mathutils import Matrix, Quaternion, Vector
 
 from lib.transforms import Vec3, _unit, _vector, align_axis, local_frame, set_pivot
@@ -477,6 +477,27 @@ def sample_profile(stations: Sequence[Sequence[float]], at: float) -> tuple[floa
             weight = (at - start) / (end - start)
             return tuple(a + (b - a) * weight for a, b in zip(first[1:], second[1:], strict=True))
     raise ValueError(f"profile coordinate {at} falls outside the stations")
+
+
+def bevel_edges(mesh: BMesh, edges: Iterable[BMEdge], width: float, *, segments: int = 1):
+    """Bevel selected manifold edges with a local offset in metres. Return new faces."""
+    _count(segments, "segments", 1)
+    if isinstance(width, bool) or not isinstance(width, (float, int)):
+        raise ValueError("width must be a number")
+    _size(width, "width")
+    selected = list(edges)
+    if not selected or any(not isinstance(e, BMEdge) or not e.is_valid for e in selected):
+        raise ValueError("Select live BMesh edges")
+    if len(set(selected)) != len(selected) or not set(selected).issubset(mesh.edges):
+        raise ValueError("Select distinct edges belonging to this mesh")
+    if any(not e.is_contiguous or e.calc_length() == 0 for e in selected):
+        raise ValueError("Bevel needs nonzero, consistently wound manifold edges")
+    mesh.normal_update()
+    result = bmesh.ops.bevel(mesh, geom=selected, affect="EDGES", offset_type="OFFSET",
+                             offset=width, segments=segments, profile=.5, clamp_overlap=True,
+                             material=-1)
+    mesh.normal_update()
+    return tuple(result["faces"])
 
 
 def mesh_object(

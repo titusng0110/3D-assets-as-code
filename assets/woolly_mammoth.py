@@ -15,6 +15,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.geometry import add_ellipsoid, add_tube, bridge_rings, close_loft, mesh_object, polygon_direction, sample_profile
+from lib.detail import bake_detail
 from lib.lod import export_lods
 from lib.materials import pbr_material
 from lib.transforms import transform_vertices
@@ -537,7 +538,9 @@ def build_mammoth(level=0) -> bpy.types.Object:
                 merge.update({RUSSET: COAT, OCHRE: COAT, CREASE: HIDE, IRIS: PUPIL})
             for face in mesh.faces:
                 face.material_index = merge.get(face.material_index, face.material_index)
-        return mesh_object("Woolly mammoth", mesh, materials, recalculate_normals=True)
+        mammoth = mesh_object("Woolly mammoth", mesh, materials, recalculate_normals=True)
+        bake_detail([mammoth], .21, samples=16, strength=.36)
+        return mammoth
     finally:
         mesh.free()
 

@@ -41,6 +41,7 @@ def write_glb(path):
         export_animations=False,
         export_yup=True,
         export_vertex_color='NONE',
+        export_attributes=True,
     )
     if result != {"FINISHED"}:
         raise RuntimeError(f"GLB export failed for {path.name}")

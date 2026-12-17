@@ -29,7 +29,15 @@
     button, select { cursor: pointer; }
     button:hover { background: #3d4a57; }
     #file-error { position: fixed; z-index: 1; top: 3.5rem; left: 1rem; margin: 0; }
-    model-viewer { display: block; width: 100%; height: 100dvh; background: #262d35; }
+    model-viewer {
+      display: block;
+      width: 100%;
+      height: 100dvh;
+      /* Slate studio backdrop sampled from the README render. */
+      background:
+        radial-gradient(ellipse 65% 53% at 50% 66%, #93b5ca80, transparent),
+        linear-gradient(#2b363d, #303d45 18%, #455e6d 43%, #6e899b 72%, #73848b);
+    }
     body.dragging model-viewer { background: #303c48; }
   </style>
 </head>
@@ -42,7 +50,7 @@
   </div>
   <p id="file-error" role="status"></p>
   <model-viewer alt="Local 3D model" camera-controls interaction-prompt="none"
-    shadow-intensity="0.8" touch-action="pan-y"></model-viewer>
+    shadow-intensity="1" shadow-softness="0.65" touch-action="pan-y"></model-viewer>
   <script>
     const picker = document.querySelector('#file');
     const fileError = document.querySelector('#file-error');
@@ -109,11 +117,34 @@
         };
       }
 
-      function material(name) {
-        if (indices.has(name)) return indices.get(name);
+      function material(name, attributes) {
         const spec = manifest.materials[name];
         if (!spec || spec.name !== name) throw new Error('Missing material ' + name);
-        const { surface, ...mat } = structuredClone(spec);
+        // Resolve masks once when loading. The original GLB stays colour-free.
+        const detail = attributes._DETAIL;
+        const key = JSON.stringify([name, detail !== undefined]);
+        if (detail !== undefined) {
+          attributes.COLOR_0 = detail;
+          delete attributes._DETAIL;
+          const accessor = doc.accessors[detail];
+          const view = doc.bufferViews[accessor.bufferView];
+          const offset = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+          const rgba = new Uint8Array(bin[0], offset, accessor.count * 4);
+          const base = spec.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
+          for (let i = 0; i < rgba.length; i += 4) {
+            const access = rgba[i], wear = rgba[i + 1] / 255;
+            for (let c = 0; c < 3; c++) {
+              const tint = spec.wearColor ? base[c] + (spec.wearColor[c] - base[c]) * wear : 1;
+              rgba[i + c] = Math.round(access * tint);
+            }
+          }
+        }
+        if (indices.has(key)) return indices.get(key);
+        const { surface, wearColor, ...mat } = structuredClone(spec);
+        if (wearColor && detail !== undefined) {
+          const pbr = mat.pbrMetallicRoughness ??= {};
+          pbr.baseColorFactor = [1, 1, 1, pbr.baseColorFactor?.[3] ?? 1];
+        }
         for (const key of Object.keys(mat.extensions ?? {})) extensions.add(key);
         if (surface) {
           const tile = manifest.surfaces[surface];
@@ -125,14 +156,14 @@
           if (/[GB]/.test(ormh?.channels ?? '')) pbr.metallicRoughnessTexture = texture(tile, ormh);
           if (emission) mat.emissiveTexture = texture(tile, emission);
         }
-        indices.set(name, doc.materials.push(mat) - 1);
-        return indices.get(name);
+        indices.set(key, doc.materials.push(mat) - 1);
+        return indices.get(key);
       }
 
       doc.meshes.forEach((mesh, i) => {
         const slots = model.bindings[i];
         if (slots?.length !== mesh.primitives.length) throw new Error('Invalid primitive bindings.');
-        mesh.primitives.forEach((prim, j) => { prim.material = material(slots[j]); });
+        mesh.primitives.forEach((prim, j) => { prim.material = material(slots[j], prim.attributes); });
       });
       if (extensions.size) doc.extensionsUsed = [...extensions];
       doc.buffers[0].byteLength = length;

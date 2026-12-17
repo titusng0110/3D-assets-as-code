@@ -55,10 +55,29 @@ def assemble(path, manifest, archive):
         return {"index": textures[filename], "texCoord": tile["texCoord"],
                 "extensions": {"KHR_texture_transform": transform}}
 
-    def material(name):
-        if name in indices:
-            return indices[name]
-        mat = deepcopy(manifest["materials"][name])
+    def material(name, attributes):
+        # Only the temporary preview interprets the two masks as vertex colour.
+        index = attributes.pop("_DETAIL", None)
+        spec = manifest["materials"][name]
+        worn = spec.get("wearColor")
+        key = (name, index is not None)
+        if index is not None:
+            attributes["COLOR_0"] = index
+            accessor = doc["accessors"][index]
+            view = doc["bufferViews"][accessor["bufferView"]]
+            offset = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            rgba = np.frombuffer(binary, "u1", accessor["count"]*4, offset).reshape(-1, 4)
+            light = rgba[:, :1].astype(float)
+            if worn is not None:
+                base = np.asarray(spec.get("pbrMetallicRoughness", {}).get("baseColorFactor", [1]*4)[:3])
+                light = light * (base + (worn-base)*(rgba[:, 1:2]/255))
+            rgba[:, :3] = np.rint(light)
+            del rgba
+        if key in indices:
+            return indices[key]
+        mat = deepcopy(spec)
+        if mat.pop("wearColor", None) is not None and index is not None:
+            mat.setdefault("pbrMetallicRoughness", {}).setdefault("baseColorFactor", [1]*4)[:3] = [1]*3
         extensions.update(mat.get("extensions", {}))
         if "surface" in mat:
             tile = manifest["surfaces"][mat.pop("surface")]
@@ -75,13 +94,13 @@ def assemble(path, manifest, archive):
                 pbr["metallicRoughnessTexture"] = texture(tile, "ormh")
             if "emission" in maps:
                 mat["emissiveTexture"] = texture(tile, "emission")
-        indices[name] = len(doc["materials"])
+        indices[key] = len(doc["materials"])
         doc["materials"].append(mat)
-        return indices[name]
+        return indices[key]
 
     for mesh, slots in zip(doc["meshes"], model["bindings"], strict=True):
         for primitive, name in zip(mesh["primitives"], slots, strict=True):
-            primitive["material"] = material(name)
+            primitive["material"] = material(name, primitive["attributes"])
     if extensions:
         doc["extensionsUsed"] = sorted(extensions)
     doc["buffers"][0]["byteLength"] = len(binary)

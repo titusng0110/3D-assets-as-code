@@ -127,13 +127,27 @@ class MaterialTests(TestCase):
             self.assertEqual(geometry, path.read_bytes())
             self.assertNotEqual(part, updated)
 
+    def test_baker_accepts_an_unregistered_recipe(self):
+        import numpy as np
+        from lib.baking import Finish, bake
+
+        def flat(size):
+            field = np.full((size, size), .5)
+            return field, field, field
+
+        info, maps = bake("sample", Finish(flat, .25, .001, .7, size=8))
+        self.assertEqual(info["scale"], [4, 4])
+        self.assertEqual(info["maps"]["normal"]["file"], "sample/normal.png")
+        self.assertEqual(set(maps), {"base_color", "normal", "ormh"})
+
     def test_fur_has_directional_variation_and_packed_relief(self):
         from io import BytesIO
         import numpy as np
         from PIL import Image
-        from lib.surfaces import bake
+        from lib.baking import bake
+        from surfaces import FINISHES
 
-        info, maps = bake("wool")
+        info, maps = bake("wool", FINISHES["wool"])
         self.assertGreater(info["heightScaleMeters"], 0)
         with Image.open(BytesIO(maps["ormh"])) as image:
             occlusion, roughness, metal, height = np.asarray(image, dtype=float).transpose(2, 0, 1)

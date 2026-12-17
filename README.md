@@ -1,69 +1,68 @@
 # 3D Assets as Code
 
-Make static 3D models by describing what you want to a coding agent or by editing Python yourself. Open the result in a browser, turn it around, and decide what to change next.
+Build static 3D models for games, simulations and renders. Each model starts as a Python script. You can edit it yourself or describe a change to a coding agent, then turn the result around in your browser.
 
-![A shaggy woolly mammoth facing a wooden barrel with iron hoops](docs/images/mammoth-and-barrel.jpg)
+![A shaggy mammoth with curved ivory tusks facing an oak barrel with worn iron hoops](docs/images/mammoth-and-barrel.jpg)
 
-*[Woolly mammoth](assets/woolly_mammoth.py) · 17,360 triangles &nbsp; | &nbsp; [Oak barrel](assets/barrel.py) · 1,984 triangles. Both rendered at LOD0, with the barrel enlarged to show the grain.*
+*Rendered in Blender from the [mammoth](assets/woolly_mammoth.py) and [barrel](assets/barrel.py) at their highest detail. The barrel is enlarged for the picture so you can see the grain and the wear on the hoops.*
 
-Say you like the shape of Saphira, the dragon in this repo. You might ask for just one change.
+## Start with what you can see
 
-> Her scales look too glossy. Give her a deeper sapphire blue, but keep the wings translucent.
+You don’t need a finished design in your head. Open an example, see what catches your eye and give your coding agent a note like this.
 
-A coding agent following [AGENTS.md](AGENTS.md) edits [Saphira’s Python script](assets/saphira.py), rebuilds the model and checks the result. You can review the change in Git, undo it, or try another version. You don’t need to learn Blender’s interface. You can also build every example without an AI service.
+> Make the barrel wider in the middle. Keep the lid the same size and make the iron look worn where it sticks out.
+
+The barrel script describes its shape as a series of heights and radii. The hoops follow that curve, so widening the middle also moves the iron into place. You can review the edit in Git, try a different shape or undo it.
+
+Blender runs in the background. You can build every example without an AI service or opening Blender’s interface.
 
 ## Try the barrel
 
-1. Download or clone this repository and install [uv](https://docs.astral.sh/uv/).
-2. Open a terminal in the repository folder and run the command below. On the first run, uv sets up Python 3.13, Blender’s Python module, NumPy and Pillow. Blender runs in the background.
+Install [uv](https://docs.astral.sh/uv/), download or clone this repository and run these commands from its folder.
 
-   ```sh
-   uv run python assets/barrel.py
-   ```
+```sh
+uv run python assets/barrel.py
+uv run python preview.py barrel
+```
 
-3. Open the local [index.html](index.html) file in your browser. The viewer loads its libraries from the internet and reads your models locally.
-4. In the `output/` folder, select these **three files together** and drop them onto the viewer. Leave the ZIP closed.
+The first command sets up the dependencies and builds the model. The second renders a comparison sheet to `output/barrel.preview.png`. Open the PNG to see the same barrel from four angles at two levels of detail.
 
-   - `barrel_lod0.glb`
-   - `barrel_lod4.glb`
-   - `barrel.materials.zip`
+To look around the model yourself, open the local [index.html](index.html) in a browser. Select these three files together in `output/` and drop them onto the page. Leave the ZIP closed.
 
-Drag to rotate and scroll to zoom. Switch between **LOD0** and **LOD4** while looking at the iron hoops. The bevels disappear on the simpler model, but the hoops still fit the barrel. Each LOD is a *level of detail*. Use the detailed version up close and the simpler one at a distance.
+- `barrel_lod0.glb`
+- `barrel_lod4.glb`
+- `barrel.materials.zip`
 
-### Compare the models without a browser
+Drag to rotate and scroll to zoom. Switch from **LOD0** (2,176 triangles) to **LOD4** (544 triangles). Watch the rounded edges of the hoops as you switch, then zoom out to see how little difference they make at a distance. The viewer loads its libraries over the internet and reads the model files locally.
 
-After the build, run `uv run python preview.py barrel`. Open `output/barrel.preview.png` to see both levels from the same four angles. The [preview script](preview.py) uses the files you already built. Run it again after each change to refresh the picture.
+## Where the detail comes from
 
-## Make a change
+The mammoth’s coat shows how the pieces fit together. Large locks of wool give the animal its shaggy outline. A repeating texture draws the fine hairs along each lock. The build also measures how sheltered each point is, giving the gaps between overlapping locks a little extra darkness.
 
-Open the repository in your coding agent and try this prompt.
+| If you want to change… | Look in |
+| --- | --- |
+| The shape, pose or colour of one model | [assets/](assets/) |
+| A shared finish like wool, oak or iron | [surfaces/](surfaces/) |
+| How models are built, shaded and exported | [lib/](lib/) |
 
-> Read AGENTS.md. Make the barrel wider in the middle, keep the lid the same size and darken the oak. Rebuild it and check both levels.
+For example, change the middle radius in `BODY_PROFILE` in [barrel.py](assets/barrel.py) from `0.385` to `0.420` and rerun the commands above. To work with a coding agent, open this repository in the agent and ask it to follow [AGENTS.md](AGENTS.md) when making your change.
 
-To try it by hand, open [barrel.py](assets/barrel.py). In `BODY_PROFILE`, change the middle radius from `0.385` to `0.420`. Run the same command again, then drop the three rebuilt files into the viewer. The hoops follow the curve because the script calculates their size from the wood profile.
+## Explore the models
 
-## Explore the examples
+Use the script name in the build command and the name without `.py` in the preview command. Each level of detail (LOD) is a separate mesh. Lower numbers give you more detail for close views.
 
-Run `uv run python assets/saphira.py`, or substitute any script below. Each example uses geometry for the outline and textures for finer detail. On the mammoth, for instance, the large locks of wool give the coat its shape. The individual hairs are drawn into a texture that follows each lock.
-
-| Script | What to look for | Available LODs |
+| Model | What to look for | LODs |
 | --- | --- | --- |
-| [barrel.py](assets/barrel.py) | Cracked oak and worn iron hoops | 0, 4 |
-| [hunters_hut.py](assets/hunters_hut.py) | Bundles of reeds running down the slope of the roof | 0, 2, 3, 4 |
-| [woolly_mammoth.py](assets/woolly_mammoth.py) | Shaggy fur, wrinkled hide and curled tusks | 0, 1, 2, 3, 4 |
-| [jedi_knight.py](assets/jedi_knight.py) | Woven cloth, a stitched lapel and leather cuffs | 0, 3, 4 |
-| [saphira.py](assets/saphira.py) | Raised scales along the back and translucent wings | 0, 2, 3, 4 |
+| [Oak barrel](assets/barrel.py) | Cracked staves and worn iron rims | 0, 4 |
+| [Hunter’s hut](assets/hunters_hut.py) | Timber joints and layered thatch | 0, 2, 3, 4 |
+| [Woolly mammoth](assets/woolly_mammoth.py) | Overlapping locks, wrinkled hide and curved tusks | 0, 1, 2, 3, 4 |
+| [Jedi knight](assets/jedi_knight.py) | Woven robes, stitched trim and a brass buckle | 0, 3, 4 |
+| [Saphira](assets/saphira.py) | Raised sapphire scales and translucent wings | 0, 2, 3, 4 |
 
-## Why does each model come with a ZIP?
+## Using the models in another project
 
-Each **GLB** holds the shape of one level. The **materials ZIP** holds all the colours, surface settings and textures for every level of that model. The levels share one set of textures, so you only need to keep one ZIP per model.
+Each **GLB** contains one level’s geometry and optional wear and exposure values. One **materials ZIP** contains the colours, textures and material assignments shared by all levels. Keep the ZIP with the GLBs from the same build.
 
-The viewer needs at least one GLB and the matching ZIP from the same build. Each selection replaces the previous one. If you see a package mismatch, rebuild the asset and reopen the files together with their original names.
-
-Other 3D viewers and game engines can open the bare geometry. To display the full model, an importer needs to read this project’s [material format](AGENTS.md#material-package-v1). The [browser viewer](index.html) shows how to apply it.
-
-## Build your own
-
-Ask your agent to follow [AGENTS.md](AGENTS.md), or start with its [runnable example](AGENTS.md#runnable-template). Keep the Python source in Git. You can regenerate everything in `output/` from it.
+A standard GLB importer will show the bare mesh. To see the finishes in your engine, your importer needs to apply the [material package](AGENTS.md#material-package-v1). The [browser viewer](index.html) and [Python preview](preview.py) show how. All models are static, with no skeletons or animations.
 
 [MIT License](LICENSE)
