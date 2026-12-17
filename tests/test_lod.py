@@ -4,11 +4,12 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from runpy import run_path
+from struct import pack_into, unpack_from
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
 from lib import lod
-from lib.export import glb_stats
+from lib.glb import glb_stats, layout_signature, read_glb_json
 
 
 ASSET = """
@@ -88,8 +89,21 @@ class LODTests(TestCase):
 
     def test_checks_rig_in_exported_glbs(self):
         base, lower = self.build(rig_edit=RIG.replace("TURN", "0"))
-        signature = lod.layout_signature(base)
+        signature = layout_signature(base)
         self.assertTrue(signature[1])
-        self.assertEqual(signature, lod.layout_signature(lower))
+        self.assertEqual(signature, layout_signature(lower))
         with self.assertRaisesRegex(ValueError, "skeleton differs"):
             self.build(rig_edit=RIG.replace("TURN", "level / 4"))
+
+    def test_layout_signature_detects_inverse_bind_changes_independently(self):
+        base, lower = self.build(rig_edit=RIG.replace("TURN", "0"))
+        raw = bytearray(lower.read_bytes())
+        with lower.open("rb") as glb:
+            doc = read_glb_json(glb, len(raw))
+            binary_start = glb.tell() + 8
+        accessor = doc["accessors"][doc["skins"][0]["inverseBindMatrices"]]
+        view = doc["bufferViews"][accessor["bufferView"]]
+        offset = binary_start + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        pack_into("<f", raw, offset, unpack_from("<f", raw, offset)[0] + 0.125)
+        lower.write_bytes(raw)
+        self.assertNotEqual(layout_signature(base), layout_signature(lower))

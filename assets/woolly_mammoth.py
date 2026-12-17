@@ -14,9 +14,10 @@ from mathutils.geometry import interpolate_bezier
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.geometry import add_tube, bridge_rings, mesh_object
+from lib.geometry import add_ellipsoid, add_tube, bridge_rings, close_loft, mesh_object, polygon_direction, sample_profile
 from lib.lod import export_lods
 from lib.materials import pbr_material
+from lib.transforms import transform_vertices
 
 
 # Stations along Y, with half-width, belly height and back height in metres.
@@ -70,49 +71,25 @@ def body_length(y):
     return chest + (y - chest) * 1.18
 
 
-def profile_at(profile, at):
-    """Interpolate the parameters between two stations of a loft."""
-    for (start, *first), (end, *second) in pairwise(profile):
-        if start <= at <= end:
-            fraction = (at - start) / (end - start)
-            return tuple(a + (b - a) * fraction for a, b in zip(first, second, strict=True))
-    raise ValueError(f"Surface sample {at} falls outside the loft")
-
-
-def polygon_direction(heading, sides):
-    step = tau / sides
-    index = heading // step
-    angle = index * step
-    weight = (heading - angle) / step
-    return (sin(angle) * (1 - weight) + sin(angle + step) * weight,
-            cos(angle) * (1 - weight) + cos(angle + step) * weight)
-
-
 def body_point(profile, sides, y, heading, lift=0.0):
-    width, low, high = profile_at(profile, y)
-    x, up = polygon_direction(heading, sides)
+    width, low, high = sample_profile(profile, y)
+    up, x = polygon_direction(heading, sides)
     return Vector((x * (width + lift), y, (high + low) * 0.5 + up * ((high - low) * 0.5 + lift)))
 
 
 def leg_point(profile, sides, heading, z, lift=0.0):
-    x, y, across, depth = profile_at(profile, z)
-    dx, dy = polygon_direction(heading, sides)
+    x, y, across, depth = sample_profile(profile, z)
+    dy, dx = polygon_direction(heading, sides)
     return Vector((x + dx * (across + lift), y + dy * (depth + lift), z))
-
-
-def cap_loft(mesh, rings, color, bands=(), *, smooth=False):
-    mesh.faces.new(rings[0][::-1]).material_index = color
-    mesh.faces.new(rings[-1]).material_index = color
-    for first, second in pairwise(rings):
-        for sector, face in enumerate(bridge_rings(mesh, first, second)):
-            face.material_index = bands[sector * len(bands) // len(first)] if bands else color
-            face.smooth = smooth
 
 
 def add_torso(mesh, profile, sample, bands, sides):
     angles = [tau * i / sides for i in range(sides)]
     rings = [[mesh.verts.new(sample(y, angle)) for angle in angles] for y, *_ in profile]
-    cap_loft(mesh, rings, COAT, bands, smooth=True)
+    _, walls, _ = close_loft(mesh, rings, COAT, smooth=True)
+    for faces in walls:
+        for sector, face in enumerate(faces):
+            face.material_index = bands[sector * len(bands) // len(faces)]
 
 
 def fur_faces(mesh, outline, keel, underside, color):
@@ -273,17 +250,6 @@ def add_coat(mesh, rng, level):
                    colors=(COAT, COAT, COAT, OCHRE, SHADOW))
 
 
-def ellipsoid(mesh, center, size, color, *, outward=(0, 0, 1), subdivisions=2, smooth=False):
-    normal = Vector(outward).normalized()
-    axes = normal.to_track_quat('Z', 'Y').to_matrix().to_4x4()
-    transform = Matrix.Translation(center) @ axes @ Matrix.Diagonal((*size, 1.0))
-    vertices = bmesh.ops.create_icosphere(mesh, subdivisions=subdivisions, radius=1.0, matrix=transform)['verts']
-    for vertex in vertices:
-        for face in vertex.link_faces:
-            face.material_index = color
-            face.smooth = smooth
-
-
 def leg_profile(side, rear):
     # Feet are slightly staggered, with broader shoulder/haunch rings above the knees.
     shift = 0.14 * side + (body_length(1.28) if rear else -0.98)
@@ -320,7 +286,7 @@ def add_legs(mesh, rng, level):
                 [mesh.verts.new(leg_point(profile, sides, tau * i / sides, z)) for i in range(sides)]
                 for z, *_ in profile
             ]
-            cap_loft(mesh, rings, COAT, smooth=True)
+            close_loft(mesh, [ring[::-1] for ring in rings], COAT, smooth=True)
             for face in {face for vertex in rings[0] for face in vertex.link_faces}:
                 face.material_index = HIDE
 
@@ -328,8 +294,9 @@ def add_legs(mesh, rng, level):
                 for direction in (-0.56, 0.0, 0.56):
                     angle = tau / 2 + direction
                     nail = leg_point(profile, sides, angle, 0.115, 0.008)
-                    ellipsoid(mesh, nail, (0.083, 0.102, 0.046), NAIL,
-                              outward=(sin(angle), cos(angle), 0.08), subdivisions=2 if level == 0 else 1, smooth=True)
+                    add_ellipsoid(mesh, nail, (0.083, 0.102, 0.046), NAIL,
+                              axis=(sin(angle), cos(angle), 0.08), up_hint=(0, 0, 1),
+                              subdivisions=2 if level == 0 else 1, smooth=True)
             if level == 4:
                 continue
 
@@ -373,17 +340,17 @@ def add_eye(mesh, side, level):
         return
     subdivisions = 2 if level <= 1 else 1
     if level < 3:
-        ellipsoid(mesh, center, (0.181, 0.105, 0.070), CREASE, outward=outward, subdivisions=subdivisions)
-    ellipsoid(mesh, center + outward * 0.042, (0.136, 0.070, 0.042), SCLERA,
-              outward=outward, subdivisions=subdivisions)
+        add_ellipsoid(mesh, center, (0.181, 0.105, 0.070), CREASE, axis=outward, up_hint=(0, 0, 1), subdivisions=subdivisions)
+    add_ellipsoid(mesh, center + outward * 0.042, (0.136, 0.070, 0.042), SCLERA,
+              axis=outward, up_hint=(0, 0, 1), subdivisions=subdivisions)
     iris = center + outward * 0.072 + glance
     if level < 3:
-        ellipsoid(mesh, iris, (0.078, 0.062, 0.025), IRIS, outward=outward, subdivisions=subdivisions)
-    ellipsoid(mesh, iris + outward * 0.019, (0.054, 0.047, 0.014), PUPIL,
-              outward=outward, subdivisions=subdivisions)
+        add_ellipsoid(mesh, iris, (0.078, 0.062, 0.025), IRIS, axis=outward, up_hint=(0, 0, 1), subdivisions=subdivisions)
+    add_ellipsoid(mesh, iris + outward * 0.019, (0.054, 0.047, 0.014), PUPIL,
+              axis=outward, up_hint=(0, 0, 1), subdivisions=subdivisions)
     if level <= 1:
-        ellipsoid(mesh, iris + outward * 0.033 + Vector((0, -0.019, 0.023)),
-                  (0.019, 0.018, 0.010), SCLERA, outward=outward)
+        add_ellipsoid(mesh, iris + outward * 0.033 + Vector((0, -0.019, 0.023)),
+                  (0.019, 0.018, 0.010), SCLERA, axis=outward, up_hint=(0, 0, 1))
     if level == 3:
         ridge = center + outward * 0.078 + Vector((0, 0, 0.075))
         up = Vector((0, 0, 0.058))
@@ -437,8 +404,7 @@ def add_head(mesh, rng, level):
 
     if level < 3:
         flowing_lock(mesh, (0.12, -1.83, 3.86), (-0.16, -2.51, 3.30), 0.23, (0, -0.77, 0.64), RUSSET)
-    for vertex in list(mesh.verts)[first_head_vertex:]:
-        vertex.co = HEAD_PLACEMENT @ vertex.co
+    transform_vertices(list(mesh.verts)[first_head_vertex:], HEAD_PLACEMENT)
 
 
 def fit_to_head(profile, weights):
@@ -507,8 +473,8 @@ def add_trunk(mesh, level):
     outward = (path[-1] - path[-2]).normalized()
     for x in (-0.046, 0.046):
         position = path[-1] + Vector((x, 0, 0)) + outward * 0.005
-        ellipsoid(mesh, position, (0.030, 0.040, 0.010), CREASE,
-                  outward=outward, subdivisions=3 - level, smooth=True)
+        add_ellipsoid(mesh, position, (0.030, 0.040, 0.010), CREASE,
+                  axis=outward, up_hint=(0, 0, 1), subdivisions=3 - level, smooth=True)
 
 
 def add_tusks(mesh, level):
@@ -576,7 +542,7 @@ def build_mammoth(level=0) -> bpy.types.Object:
                 merge.update({RUSSET: COAT, OCHRE: COAT, CREASE: HIDE, IRIS: PUPIL})
             for face in mesh.faces:
                 face.material_index = merge.get(face.material_index, face.material_index)
-        return mesh_object("Woolly mammoth", mesh, materials)
+        return mesh_object("Woolly mammoth", mesh, materials, recalculate_normals=True)
     finally:
         mesh.free()
 

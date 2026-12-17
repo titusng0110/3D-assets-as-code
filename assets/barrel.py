@@ -12,7 +12,7 @@ from mathutils import Vector
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.geometry import add_ring, bridge_rings, mesh_object
+from lib.geometry import add_panel, add_ring, bridge_rings, close_loft, mesh_object, sample_profile
 from lib.lod import export_lods
 from lib.materials import pbr_material
 
@@ -55,10 +55,9 @@ def add_body(mesh, angles, body_profile, *, detailed):
             radii = repeat(radius, len(angles))
         rings.append(add_ring(mesh, angles, radii, z))
 
-    mesh.faces.new(rings[0][::-1]).material_index = 1
-    mesh.faces.new(rings[-1]).material_index = GROOVE
-    for row, (first, second) in enumerate(pairwise(rings)):
-        for i, face in enumerate(bridge_rings(mesh, first, second)):
+    _, walls, _ = close_loft(mesh, rings, GROOVE, start_material=1)
+    for row, faces in enumerate(walls):
+        for i, face in enumerate(faces):
             if row in (0, len(rings) - 2) or (detailed and i % 3 != 1):
                 face.material_index = GROOVE
             else:
@@ -83,20 +82,8 @@ def add_lid(mesh, angles):
     cuts = (-0.270, -0.159, -0.054, 0.071, 0.167, 0.270)
     for (left, right), color in zip(pairwise(cuts), (1, 0, 2, 0, 1), strict=True):
         plank = clip_at_x(clip_at_x(outline, left + 0.0015, 1), right - 0.0015, -1)
-        bottom = [mesh.verts.new((point.x, point.y, 0.855)) for point in plank]
-        top = [mesh.verts.new((point.x, point.y, 0.879)) for point in plank]
-        mesh.faces.new(bottom[::-1]).material_index = GROOVE
-        mesh.faces.new(top).material_index = color
-        for face in bridge_rings(mesh, bottom, top):
-            face.material_index = GROOVE
-
-
-def body_radius(z):
-    for (lower, lower_radius), (upper, upper_radius) in pairwise(BODY_PROFILE):
-        if lower <= z <= upper:
-            fraction = (z - lower) / (upper - lower)
-            return lower_radius + fraction * (upper_radius - lower_radius)
-    raise ValueError(f"Hoop height {z} is outside the barrel profile")
+        add_panel(mesh, [(point.x, point.y, 0.879) for point in plank],
+                  (0, 0, -0.024), color, back_material=GROOVE, side_material=GROOVE)
 
 
 def add_hoop(mesh, angles, center, *, detailed):
@@ -114,7 +101,8 @@ def add_hoop(mesh, angles, center, *, detailed):
     rings = []
     for offset, thickness in section:
         z = center + offset
-        radius = body_radius(z) + thickness
+        (wood_radius,) = sample_profile(BODY_PROFILE, z)
+        radius = wood_radius + thickness
         rings.append(add_ring(mesh, angles, repeat(radius, len(angles)), z))
     for first, second in pairwise([*rings, rings[0]]):
         for face in bridge_rings(mesh, first, second):

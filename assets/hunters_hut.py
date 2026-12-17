@@ -12,7 +12,7 @@ from mathutils import Vector
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.geometry import add_tube, bridge_rings, mesh_object
+from lib.geometry import add_cylinder, add_panel, add_tube, bridge_rings, mesh_object
 from lib.lod import export_lods
 from lib.materials import pbr_material
 
@@ -31,7 +31,13 @@ def timber(mesh, rng, start, end, radius, material=0, *, planted=False, level=0)
     points = (start, middle, end) if level == 0 else (start, end)
     radii = (radius, radius * 0.94, radius * 0.77) if level == 0 else (radius, radius * 0.77)
     sides = {0: 7, 2: 5, 3: 5, 4: 4}[level]
-    rings = add_tube(mesh, points, radii, sides=sides, material=material, ends=2, phase=rng.uniform(0, tau))
+    phase = rng.uniform(0, tau)
+    if level == 0:
+        rings = add_tube(mesh, points, radii, sides=sides, material=material,
+                         start_material=2, end_material=2, phase=phase)
+    else:
+        rings = add_cylinder(mesh, start, end, radius, material, end_radius=radii[-1],
+                             sides=sides, start_material=2, end_material=2, phase=phase)
     if planted:
         for vertex in rings[0]:
             vertex.co.z = 0.0
@@ -41,8 +47,8 @@ def lashing(mesh, x, y, z, radius, *, turns=4, level=0):
     """Bind a joint with one continuous wrap and two tucked rope ends."""
     if level >= 3:
         half_height = 0.0115 * turns
-        add_tube(mesh, ((x, y, z - half_height), (x, y, z + half_height)),
-                 (radius, radius), sides=6 if level == 3 else 4, material=3)
+        add_cylinder(mesh, (x, y, z - half_height), (x, y, z + half_height), radius, 3,
+                     sides=6 if level == 3 else 4)
         return
     steps = 9 if level == 0 else 6
     turns = turns if level == 0 else 2
@@ -75,16 +81,7 @@ def add_board_wall(mesh, y, left, right, count):
         a = left + (right - left) * i / count
         b = left + (right - left) * (i + 1) / count
         outline = [(a, y, 0), (b, y, 0), (b, y, 2.58 - 1.23 * abs(b)), (a, y, 2.58 - 1.23 * abs(a))]
-        add_wall_panel(mesh, outline, (0, 0.12, 0), (0, 4, 1)[i % 3])
-
-
-def add_wall_panel(mesh, outline, thickness, color):
-    front = [mesh.verts.new(point) for point in outline]
-    back = [mesh.verts.new(Vector(point) + Vector(thickness)) for point in outline]
-    mesh.faces.new(front[::-1]).material_index = color
-    mesh.faces.new(back).material_index = color
-    for face in bridge_rings(mesh, front, back):
-        face.material_index = color
+        add_panel(mesh, outline, (0, 0.12, 0), (0, 4, 1)[i % 3])
 
 
 def add_frame(mesh, rng, level):
@@ -123,7 +120,7 @@ def add_frame(mesh, rng, level):
                 a, b = (-1.56 + 2.88 * j / count for j in (i, i + 1))
                 x = side * 1.67
                 outline = [(x, a, 0), (x, b, 0), (x - side * 0.12, b, 0.78), (x - side * 0.12, a, 0.78)]
-                add_wall_panel(mesh, outline, (-side * 0.14, 0, 0), (0, 1, 4)[i % 3])
+                add_panel(mesh, outline, (-side * 0.14, 0, 0), (0, 1, 4)[i % 3])
             if level == 3:
                 pole((side * 1.641, -1.64, 0.36), (side * 1.634, 1.44, 0.34), 0.055)
         return
@@ -292,7 +289,8 @@ def add_firepit(mesh, rng, level):
         ((-0.23, 0.02, 0.059), (0.12, -0.20, 0.076)),
     )
     for start, end in (logs if level < 4 else logs[:2]):
-        add_tube(mesh, (start, end), (0.043, 0.033), sides=6 if level < 3 else 4, material=3, ends=2)
+        add_cylinder(mesh, start, end, 0.043, 3, end_radius=0.033,
+                     sides=6 if level < 3 else 4, start_material=2, end_material=2)
     embers = ((-0.11, 0.05), (-0.031, -0.078), (0.084, 0.035), (0.136, 0.104), (0.03, 0.139))
     for x, y in (embers if level == 0 else embers[::2] if level == 2 else ()):
         rock(mesh, rng, x, y, 0.038, 0.028, 0.024, rng.uniform(0.022, 0.040), rng.uniform(0, tau), 4, level=level)
@@ -303,7 +301,7 @@ def build_part(name, builder, palette, seed, level) -> bpy.types.Object:
     mesh = bmesh.new()
     try:
         builder(mesh, Random(seed), level)
-        return mesh_object(name, mesh, materials)
+        return mesh_object(name, mesh, materials, recalculate_normals=True)
     finally:
         mesh.free()
 
