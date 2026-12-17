@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GLB Viewer</title>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js"></script>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 0; color: #edf0f3; }
+    #tools {
+      position: fixed;
+      z-index: 1;
+      top: 1rem;
+      left: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    button, select, #triangles {
+      padding: 0.4rem 0.75rem;
+      border: 1px solid #657484;
+      border-radius: 0.4rem;
+      background: #303c48;
+      color: inherit;
+      font: inherit;
+    }
+    button, select { cursor: pointer; }
+    button:hover { background: #3d4a57; }
+    #file-error { position: fixed; z-index: 1; top: 3.5rem; left: 1rem; margin: 0; }
+    model-viewer { display: block; width: 100%; height: 100dvh; background: #262d35; }
+    body.dragging model-viewer { background: #303c48; }
+  </style>
+</head>
+<body>
+  <div id="tools">
+    <button id="open" type="button">Open GLB</button>
+    <input id="file" type="file" accept=".glb,model/gltf-binary" multiple hidden>
+    <select id="lod" aria-label="Level of detail" hidden></select>
+    <output id="triangles" aria-live="polite" hidden></output>
+  </div>
+  <p id="file-error" role="status"></p>
+  <model-viewer alt="Local 3D model" camera-controls interaction-prompt="none"
+    shadow-intensity="0.8" touch-action="pan-y"></model-viewer>
+  <script>
+    const picker = document.querySelector('#file');
+    const fileError = document.querySelector('#file-error');
+    const viewer = document.querySelector('model-viewer');
+    const lod = document.querySelector('#lod');
+    const triangles = document.querySelector('#triangles');
+    const levels = new Map();
+    let family;
+    let current;
+    let url;
+    let camera;
+    let ready = false;
+    let selection = 0;
+
+    async function countTriangles(file) {
+      const header = new DataView(await file.slice(0, 20).arrayBuffer());
+      if (header.byteLength !== 20 || header.getUint32(0, true) !== 0x46546c67 ||
+          header.getUint32(4, true) !== 2 || header.getUint32(16, true) !== 0x4e4f534a) {
+        throw new Error(`${file.name} is not a glTF 2.0 binary.`);
+      }
+      const document = JSON.parse(await file.slice(20, 20 + header.getUint32(12, true)).text());
+      const meshCounts = (document.meshes ?? []).map(mesh => mesh.primitives.reduce((sum, primitive) => {
+        const elements = document.accessors[primitive.indices ?? primitive.attributes.POSITION].count;
+        const mode = primitive.mode ?? 4;
+        if (mode === 4) return sum + elements / 3;
+        if (mode === 5 || mode === 6) return sum + elements - 2;
+        return sum;
+      }, 0));
+      const roots = document.scenes?.[document.scene ?? 0]?.nodes ?? [];
+      let total = 0;
+      const pending = [...roots];
+      const visited = new Set();
+      while (pending.length) {
+        const index = pending.pop();
+        if (visited.has(index)) continue;
+        visited.add(index);
+        const node = document.nodes[index];
+        total += meshCounts[node.mesh] ?? 0;
+        pending.push(...(node.children ?? []));
+      }
+      return total;
+    }
+
+    function show(entry, preserveView) {
+      if (entry === current) return;
+      if (!preserveView) {
+        camera = undefined;
+        viewer.cameraOrbit = 'auto auto auto';
+        viewer.cameraTarget = 'auto auto auto';
+        viewer.fieldOfView = 'auto';
+        viewer.minCameraOrbit = 'auto';
+        viewer.maxCameraOrbit = 'auto';
+      } else if (ready) {
+        const { theta, phi, radius } = viewer.getCameraOrbit();
+        const { x, y, z } = viewer.getCameraTarget();
+        camera = {
+          orbit: `${theta}rad ${phi}rad ${radius}m`,
+          target: `${x}m ${y}m ${z}m`,
+          field: `${viewer.getFieldOfView()}deg`,
+        };
+        // The automatic distance limits depend on each GLB's bounds.
+        viewer.minCameraOrbit = 'auto auto 0m';
+        viewer.maxCameraOrbit = `auto auto ${Math.max(radius * 3, 0.1)}m`;
+      }
+      const previous = url;
+      current = entry;
+      ready = false;
+      url = URL.createObjectURL(entry.file);
+      fileError.textContent = '';
+      triangles.hidden = true;
+      viewer.setAttribute('src', url);
+      viewer.setAttribute('alt', entry.file.name);
+      if (previous) URL.revokeObjectURL(previous);
+    }
+
+    async function openFiles(files) {
+      if (!files.length) return;
+      const request = ++selection;
+      try {
+        const entries = await Promise.all(Array.from(files, async file => {
+          if (!/\.glb$/i.test(file.name)) throw new Error('Choose GLB files.');
+          const match = file.name.match(/^(.*)_lod([0-4])\.glb$/i);
+          const key = (match ? match[1] : file.name).toLowerCase();
+          return { file, key, level: match ? Number(match[2]) : -1, count: await countTriangles(file) };
+        }));
+        if (request !== selection) return;
+        const key = entries[0].key;
+        if (entries.some(entry => entry.key !== key)) throw new Error('Choose GLBs from one asset at a time.');
+        const preserveView = key === family;
+        if (!preserveView) levels.clear();
+        family = key;
+        for (const entry of entries) levels.set(entry.level, entry);
+        const sorted = [...levels.values()].sort((a, b) => a.level - b.level);
+        const active = (preserveView && levels.get(current?.level)) || sorted[0];
+        lod.replaceChildren(...sorted.map(entry => new Option(`LOD${entry.level}`, entry.level)));
+        lod.value = active.level;
+        lod.hidden = sorted.length <= 1;
+        fileError.textContent = '';
+        show(active, preserveView);
+      } catch (error) {
+        if (request === selection) fileError.textContent = error.message;
+      }
+    }
+
+    document.querySelector('#open').addEventListener('click', () => picker.click());
+    picker.addEventListener('change', () => {
+      openFiles([...picker.files]);
+      picker.value = '';
+    });
+    lod.addEventListener('change', () => show(levels.get(Number(lod.value)), true));
+    viewer.addEventListener('load', async (event) => {
+      const loadedUrl = event.detail.url;
+      if (loadedUrl !== url) return;
+      if (camera) {
+        viewer.cameraOrbit = camera.orbit;
+        viewer.cameraTarget = camera.target;
+        viewer.fieldOfView = camera.field;
+        viewer.jumpCameraToGoal();
+        await viewer.updateComplete;
+        if (loadedUrl !== url) return;
+      }
+      ready = true;
+      triangles.value = `${current.count.toLocaleString()} triangles`;
+      triangles.hidden = false;
+    });
+    viewer.addEventListener('error', () => {
+      fileError.textContent = `Could not load ${viewer.getAttribute('alt')}.`;
+    });
+
+    window.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      document.body.classList.add('dragging');
+    });
+    window.addEventListener('dragleave', (event) => {
+      if (!event.relatedTarget) document.body.classList.remove('dragging');
+    });
+    window.addEventListener('drop', (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      document.body.classList.remove('dragging');
+      openFiles([...event.dataTransfer.files]);
+    });
+  </script>
+</body>
+</html>
