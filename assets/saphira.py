@@ -81,14 +81,14 @@ SAPPHIRE, DORSAL, AZURE, THROAT, SCALE_LIGHT, SCALE_DARK, MEMBRANE, WEB_EDGE, BO
 
 def make_materials():
     return (
-        pbr_material("Sapphire scales", "12459C", metallic=.13, roughness=.46),
-        pbr_material("Deep blue dorsal scales", "102F71", metallic=.15, roughness=.45),
-        pbr_material("Azure flank scales", "1B5BA9", metallic=.14, roughness=.44),
-        pbr_material("Pale blue throat", "3979B1", metallic=.08, roughness=.52),
+        pbr_material("Sapphire scales", surface="scales", color="12459C", metallic=.13, roughness=.46),
+        pbr_material("Deep blue dorsal scales", surface="scales", color="102F71", metallic=.15, roughness=.45),
+        pbr_material("Azure flank scales", surface="scales", color="1B5BA9", metallic=.14, roughness=.44),
+        pbr_material("Pale blue throat", surface="scales", color="3979B1", metallic=.08, roughness=.52),
         pbr_material("Brilliant scale facets", "2172C1", metallic=.24, roughness=.37),
         pbr_material("Indigo scale facets", "16387D", metallic=.16, roughness=.43),
-        pbr_material("Blue wing membrane", "4B82C5", roughness=.48, opacity=.88, double_sided=True),
-        pbr_material("Blue wing margin", "3769A7", roughness=.49, opacity=.91, double_sided=True),
+        pbr_material("Blue wing membrane", "4B82C5", roughness=.48, opacity=.88, double_sided=True, surface="membrane"),
+        pbr_material("Blue wing margin", "3769A7", roughness=.49, opacity=.91, double_sided=True, surface="membrane"),
         pbr_material("Polished ivory", "E3D8BE", roughness=.34),
         pbr_material("Mouth, nostrils and pupils", "111D39", roughness=.42),
         pbr_material("Ice-blue irises", "76D8F5", metallic=.14, roughness=.24),
@@ -161,13 +161,14 @@ def add_scales(mesh, profile, sides, level, *, head=False):
     while at < end:
         _, width, low, high = sample_profile(profile, at)
         step = max(.105, .195 * width) if head else max(.15, .237 * width)
-        step *= 1 if level == 0 else 2.60
+        # Preserve large armour plates along the crest. The tile fills the flanks.
+        step *= (1 if head else 1.23) if level == 0 else 2.60
         count = max(8, round(tau * (width + (high - low) / 2) / (2.15 * step)))
         ring_step = tau / count
 
         for column in range(count):
             angle = (column + .5 * (row % 2)) * ring_step
-            if cos(angle) < -.58 or (head and cos(angle) < .36 and -5.79 < at < -5.02):
+            if cos(angle) < (-.58 if head else .32) or (head and cos(angle) < .36 and -5.79 < at < -5.02):
                 continue
             angle += rng.uniform(-.08, .08) * ring_step
             up = cos(angle)
@@ -194,7 +195,7 @@ def add_leg_scales(mesh, profile, sides):
         across, forward = polygon_direction(heading, sides)
         return Vector((x + across * (width + lift), y + forward * (depth + lift), z))
 
-    for row in range(14):
+    for row in (7, 8, 9, 10, 11):
         height = .37 + row * .169
         _, _, width, depth = sample_profile(profile, height)
         count = max(10, round(tau * (width + depth) / .32))

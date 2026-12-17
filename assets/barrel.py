@@ -1,7 +1,7 @@
 """Low-poly wooden barrel with a recessed plank lid and two iron hoops."""
 
 from itertools import pairwise, repeat
-from math import cos, sin, tau
+from math import atan2, cos, sin, tau
 from pathlib import Path
 import sys
 
@@ -111,11 +111,11 @@ def add_hoop(mesh, angles, center, *, detailed):
 
 def build_barrel(level=0) -> bpy.types.Object:
     materials = (
-        pbr_material("Oak", "A76B38"),
-        pbr_material("Dark oak", "91592F"),
-        pbr_material("Light oak", "B97F49"),
+        pbr_material("Oak", "A76B38", surface="oak"),
+        pbr_material("Dark oak", "91592F", surface="oak"),
+        pbr_material("Light oak", "B97F49", surface="oak"),
         pbr_material("Recessed oak", "633C25", roughness=0.85),
-        pbr_material("Iron", "697680", metallic=0.85, roughness=0.40),
+        pbr_material("Iron", "697680", metallic=0.85, roughness=0.48, surface="iron"),
     )
     detailed = level == 0
     angles = ANGLES if detailed else ANGLES[::3]
@@ -126,6 +126,20 @@ def build_barrel(level=0) -> bpy.types.Object:
         add_lid(mesh, angles)
         add_hoop(mesh, angles, 0.175, detailed=detailed)
         add_hoop(mesh, angles, 0.725, detailed=detailed)
+        # Lay out twelve staves around the circumference. The grain follows Z
+        # continuously through the bulge, with a single seam in a groove.
+        uv = mesh.loops.layers.uv.new("UVMap")
+        mesh.normal_update()
+        for face in mesh.faces:
+            if abs(face.normal.z) > .8:
+                continue
+            center = face.calc_center_median()
+            angle = atan2(center.y, center.x)
+            for loop in face.loops:
+                x, y, z = loop.vert.co
+                a = atan2(y, x)
+                a += round((angle-a)/tau)*tau
+                loop[uv].uv = (a/tau*2.34, z)
         return mesh_object("Barrel", mesh, materials)
     finally:
         mesh.free()

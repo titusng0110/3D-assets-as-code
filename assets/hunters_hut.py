@@ -226,15 +226,7 @@ def add_thatch(mesh, rng, level):
                 thatch_patch(mesh, outline, center=center, lift=lift, depth=0.063,
                              crown=0.021, color=color, rim=1)
 
-                # Narrow reeds break up the face and carry the thatch grain down the pitch.
-                for across in ((-0.27, 0.17) if level == 0 else ()):
-                    strand_y = y + width * (across + rng.uniform(-0.071, 0.071))
-                    first = head + rng.uniform(0.030, 0.087)
-                    last = tip - rng.uniform(0.009, 0.053)
-                    lean = rng.uniform(-0.017, 0.017)
-                    strip = [(side * first, strand_y), (side * last, strand_y + lean),
-                             (side * (last - 0.027), strand_y + lean + 0.011)]
-                    thatch_patch(mesh, strip, lift=lift + 0.027, depth=0.032, color=rng.choice((2, 3, 4)))
+                # Individual reeds are in the bake. Keep the staggered bundle tips.
 
     # A folded row of bundles closes the ridge and follows its slight waviness.
     count = 15 if level == 0 else 11
@@ -297,10 +289,21 @@ def add_firepit(mesh, rng, level):
 
 
 def build_part(name, builder, palette, seed, level) -> bpy.types.Object:
-    materials = [pbr_material(label, hex_color, roughness=roughness) for label, hex_color, roughness in palette]
+    materials = [pbr_material(label, hex_color, roughness=roughness, surface=surface)
+                 for label, hex_color, roughness, surface in palette]
     mesh = bmesh.new()
     try:
         builder(mesh, Random(seed), level)
+        if builder is add_thatch:
+            # Run the stalks from ridge to eave on both sides of the roof.
+            mesh.normal_update()
+            uv = mesh.loops.layers.uv.new("UVMap")
+            for face in mesh.faces:
+                if abs(face.normal.z) < .3:
+                    continue
+                for loop in face.loops:
+                    x, y, z = loop.vert.co
+                    loop[uv].uv = (y, -abs(x) * (1 + (2.1/EAVE)**2)**.5)
         return mesh_object(name, mesh, materials, recalculate_normals=True)
     finally:
         mesh.free()
@@ -308,19 +311,19 @@ def build_part(name, builder, palette, seed, level) -> bpy.types.Object:
 
 def build_hut(level=0):
     build_part("Timber frame and lashings", add_frame, (
-        ("Weathered bark", "76513A", 0.91), ("Split timber", "986B43", 0.87),
-        ("Cut ends", "B28B60", 0.92), ("Flax lashings", "C5A772", 0.90),
-        ("Dark timber", "5A3C2B", 0.95),
+        ("Weathered bark", "76513A", 0.91, "bark"), ("Split timber", "986B43", 0.87, "oak"),
+        ("Cut ends", "B28B60", 0.92, None), ("Flax lashings", "C5A772", 0.90, None),
+        ("Dark timber", "5A3C2B", 0.95, "oak"),
     ), seed=21, level=level)
     build_part("Layered reed thatch", add_thatch, (
-        ("Reed lining", "75613F", 0.98), ("Brown reeds", "A7753E", 0.93),
-        ("Dry reeds", "BC8947", 0.92), ("Golden reeds", "C99C59", 0.90),
-        ("Straw tips", "DCB575", 0.92),
+        ("Reed lining", "75613F", 0.98, "reed"), ("Brown reeds", "A7753E", 0.93, "reed"),
+        ("Dry reeds", "BC8947", 0.92, "reed"), ("Golden reeds", "C99C59", 0.90, "reed"),
+        ("Straw tips", "DCB575", 0.92, "reed"),
     ), seed=62, level=level)
     hearth = build_part("Stone firepit", add_firepit, (
-        ("Basalt", "686763", 0.94), ("Weathered stone", "8D8880", 0.93),
-        ("Ash", "474039", 0.98), ("Charred wood", "302722", 0.97),
-        ("Embers", "C3582C", 0.89),
+        ("Basalt", "686763", 0.94, "stone"), ("Weathered stone", "8D8880", 0.93, "stone"),
+        ("Ash", "474039", 0.98, None), ("Charred wood", "302722", 0.97, None),
+        ("Embers", "C3582C", 0.89, None),
     ), seed=126, level=level)
     hearth.location = FIREPIT_POSITION
 

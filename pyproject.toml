@@ -3,4 +3,8 @@ name = "3d-assets-as-code"
 version = "0.1.0"
 description = "Headless procedural game assets built with Blender's Python API"
 requires-python = "~=3.13.0"
-dependencies = ["bpy==5.3.1"]
+dependencies = [
+    "bpy==5.3.1",
+    "numpy",
+    "pillow>=13.0.0",
+]

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GLB Viewer</title>
+  <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
   <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js"></script>
   <style>
     :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; }
@@ -34,8 +35,8 @@
 </head>
 <body>
   <div id="tools">
-    <button id="open" type="button">Open GLB</button>
-    <input id="file" type="file" accept=".glb,model/gltf-binary" multiple hidden>
+    <button id="open" type="button">Open GLBs + materials</button>
+    <input id="file" type="file" accept=".glb,.zip,model/gltf-binary" multiple hidden>
     <select id="lod" aria-label="Level of detail" hidden></select>
     <output id="triangles" aria-live="polite" hidden></output>
   </div>
@@ -55,6 +56,92 @@
     let camera;
     let ready = false;
     let selection = 0;
+
+    async function openPackage(file) {
+      if (!file || !/\.materials\.zip$/i.test(file.name)) {
+        throw new Error('Select the GLBs and their .materials.zip together.');
+      }
+      // Repository packages use ZIP_STORED because PNGs are already compressed.
+      const files = fflate.unzipSync(new Uint8Array(await file.arrayBuffer()), {
+        filter: entry => entry.compression === 0 && /^(manifest\.json|[\w-]+\/[\w-]+\.png)$/.test(entry.name),
+      });
+      if (!files['manifest.json']) throw new Error('Missing material manifest.');
+      const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+      if (manifest.version !== 1) throw new Error('Unsupported material package version.');
+      return { manifest, files };
+    }
+
+    // Reconstruct a renderable GLB in memory only. Files on disk stay separate.
+    async function preview(file, { manifest, files }) {
+      const bytes = await file.arrayBuffer();
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      const hex = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+      const model = manifest.models[file.name];
+      if (model?.sha256 !== hex) throw new Error('Wrong or stale material package for ' + file.name);
+      const end = 20 + new DataView(bytes).getUint32(12, true);
+      const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, end - 20)));
+      if (doc.materials || doc.images || doc.textures || doc.buffers.length !== 1 ||
+          doc.buffers[0].uri || doc.meshes.length !== model.bindings.length) {
+        throw new Error('Expected geometry-only GLBs from this build.');
+      }
+      const bin = [bytes.slice(end + 8)];
+      let length = bin[0].byteLength;
+      const extensions = new Set(doc.extensionsUsed);
+      const textures = new Map();
+      const indices = new Map();
+      doc.materials = [];
+
+      function texture(surface, map) {
+        if (!textures.has(map.file)) {
+          const image = files[map.file];
+          if (!image) throw new Error('Missing map ' + map.file);
+          const padding = new Uint8Array((-image.length) & 3);
+          bin.push(image, padding);
+          const bufferView = doc.bufferViews.push({ buffer: 0, byteOffset: length, byteLength: image.length }) - 1;
+          length += image.length + padding.length;
+          const source = (doc.images ??= []).push({ bufferView, mimeType: 'image/png' }) - 1;
+          textures.set(map.file, (doc.textures ??= []).push({ source }) - 1);
+        }
+        extensions.add('KHR_texture_transform');
+        return {
+          index: textures.get(map.file), texCoord: surface.texCoord,
+          extensions: { KHR_texture_transform: { scale: surface.scale, offset: surface.offset } },
+        };
+      }
+
+      function material(name) {
+        if (indices.has(name)) return indices.get(name);
+        const spec = manifest.materials[name];
+        if (!spec || spec.name !== name) throw new Error('Missing material ' + name);
+        const { surface, ...mat } = structuredClone(spec);
+        for (const key of Object.keys(mat.extensions ?? {})) extensions.add(key);
+        if (surface) {
+          const tile = manifest.surfaces[surface];
+          const { base_color, normal, ormh, emission } = tile.maps;
+          const pbr = mat.pbrMetallicRoughness ??= {};
+          if (base_color) pbr.baseColorTexture = texture(tile, base_color);
+          if (normal) mat.normalTexture = { ...texture(tile, normal), scale: tile.normalStrength };
+          if (ormh?.channels.includes('R')) mat.occlusionTexture = texture(tile, ormh);
+          if (/[GB]/.test(ormh?.channels ?? '')) pbr.metallicRoughnessTexture = texture(tile, ormh);
+          if (emission) mat.emissiveTexture = texture(tile, emission);
+        }
+        indices.set(name, doc.materials.push(mat) - 1);
+        return indices.get(name);
+      }
+
+      doc.meshes.forEach((mesh, i) => {
+        const slots = model.bindings[i];
+        if (slots?.length !== mesh.primitives.length) throw new Error('Invalid primitive bindings.');
+        mesh.primitives.forEach((prim, j) => { prim.material = material(slots[j]); });
+      });
+      if (extensions.size) doc.extensionsUsed = [...extensions];
+      doc.buffers[0].byteLength = length;
+      const json = new TextEncoder().encode(JSON.stringify(doc));
+      const pad = new Uint8Array((-json.length) & 3).fill(32);
+      const size = json.length + pad.length;
+      return new Blob([new Uint32Array([0x46546c67, 2, 28 + size + length, size, 0x4e4f534a]),
+        json, pad, new Uint32Array([length, 0x004e4942]), ...bin], { type: 'model/gltf-binary' });
+    }
 
     async function countTriangles(file) {
       const header = new DataView(await file.slice(0, 20).arrayBuffer());
@@ -109,7 +196,7 @@
       const previous = url;
       current = entry;
       ready = false;
-      url = URL.createObjectURL(entry.file);
+      url = URL.createObjectURL(entry.preview);
       fileError.textContent = '';
       triangles.hidden = true;
       viewer.setAttribute('src', url);
@@ -121,17 +208,22 @@
       if (!files.length) return;
       const request = ++selection;
       try {
-        const entries = await Promise.all(Array.from(files, async file => {
+        const zips = files.filter(f => /\.zip$/i.test(f.name));
+        if (zips.length !== 1 || files.length === 1) {
+          throw new Error('Select GLBs and one matching .materials.zip together.');
+        }
+        const pack = await openPackage(zips[0]);
+        const entries = await Promise.all(files.filter(f => f !== zips[0]).map(async file => {
           if (!/\.glb$/i.test(file.name)) throw new Error('Choose GLB files.');
           const match = file.name.match(/^(.*)_lod([0-4])\.glb$/i);
           const key = (match ? match[1] : file.name).toLowerCase();
-          return { file, key, level: match ? Number(match[2]) : -1, count: await countTriangles(file) };
+          return { file, key, preview: await preview(file, pack), level: match ? Number(match[2]) : -1, count: await countTriangles(file) };
         }));
         if (request !== selection) return;
         const key = entries[0].key;
         if (entries.some(entry => entry.key !== key)) throw new Error('Choose GLBs from one asset at a time.');
         const preserveView = key === family;
-        if (!preserveView) levels.clear();
+        levels.clear();
         family = key;
         for (const entry of entries) levels.set(entry.level, entry);
         const sorted = [...levels.values()].sort((a, b) => a.level - b.level);

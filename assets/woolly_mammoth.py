@@ -131,14 +131,11 @@ CLUMP_OUTLINE = (  # (distance down the clump, displacement across it, height of
     (0.99, 0.015, 0.061), (1.00, 0.13, 0.066), (0.89, 0.27, 0.051),
     (0.57, 0.45, 0.030), (0.25, 0.43, 0.001), (0.00, 0.32, -0.046),
 )
-CLUMP_RIM = tuple(
-    tuple(a + (b - a) * blend for a, b in zip(first, second, strict=True))
-    for first, second in pairwise((*CLUMP_OUTLINE, CLUMP_OUTLINE[0]))
-    for blend in (0.20, 0.80)
-)
+# A single crown carries volume. Fine ridges and individual hairs are baked.
+MID_RIM = tuple(CLUMP_OUTLINE[i] for i in (0, 2, 4, 6, 7, 9, 10, 11))
 
 
-def pelt_clump(mesh, sample, rng, across, start, width, length, drift, color, scales, layer_lift, rim):
+def pelt_clump(mesh, sample, rng, across, start, width, length, drift, color, layer_lift, rim):
     """Lay an asymmetric, rounded clump onto the sampled body or leg surface."""
     curl = rng.uniform(-0.26, 0.26) * width
     flip = rng.choice((-1, 1))
@@ -147,62 +144,57 @@ def pelt_clump(mesh, sample, rng, across, start, width, length, drift, color, sc
     if not rim:
         return  # Consume the same shape samples even when this clump is omitted.
 
+    coords = {}
+    uv = mesh.loops.layers.uv.active
+    # Unwrap along growth rather than projecting over the bends of the coat.
     def point(down, edge, rise):
         lateral = across + width * flip * edge + drift * down + curl * sin(tau * down / 2)
         drop = length * down * (1 + taper * edge * down)
         stacking = layer_lift * min(1.0, down * 4)
-        return mesh.verts.new(sample(lateral, start + drop, rise + stacking))
+        vert = mesh.verts.new(sample(lateral, start + drop, rise + stacking))
+        coords[vert] = (across + edge*min(width, .48), -start - length*down)
+        return vert
 
     shell = [point(down, edge, rise) for down, edge, rise in rim]
-    previous = shell
-    for scale in scales:
-        crown = loft * sqrt(1 - scale ** 2)
-        ring = []
-        for down, edge, rise in rim:
-            advance = 0.44 + (down - 0.44) * scale
-            cross = edge * scale
-            grain = 0.006 * cos(tau * (3.65 * cross + 0.25 * advance)) * sin(tau * advance / 2)
-            ring.append(point(advance, cross, crown + rise * scale + grain))
-        for face in bridge_rings(mesh, previous, ring):
-            face.material_index = color
-            face.smooth = True
-        previous = ring
-
     top = point(0.44, 0.0, loft + 0.006)
     bottom = point(0.45, 0.0, -0.051)
     for i in range(len(shell)):
         j = (i + 1) % len(shell)
-        upper = mesh.faces.new((previous[i], previous[j], top))
+        upper = mesh.faces.new((shell[i], shell[j], top))
         upper.material_index = color
         upper.smooth = True
         lower = mesh.faces.new((shell[i], bottom, shell[j]))
         lower.material_index = SHADOW
         lower.smooth = True
+        for face in (upper, lower):
+            for loop in face.loops:
+                loop[uv].uv = coords[loop.vert]
 
 
-def lay_clumps(mesh, rng, sample, level, *, span, starts, widths, lengths, flow, jitter, colors, broad_width=0.0):
+def lay_clumps(mesh, rng, sample, level, *, span, starts, widths, lengths, flow, jitter, colors):
     """Overlap variable-width clumps along staggered root lines."""
     for layer, start in enumerate(starts):
         across = span[0] + rng.uniform(0, widths[0] * 0.50)
         index = 0
         while across < span[1]:
             width = rng.uniform(*widths)
-            scales = (0.80, 0.56, 0.29) if width >= broad_width else (0.72, 0.38)
-            rim = CLUMP_RIM
+            rim = CLUMP_OUTLINE if level == 0 else MID_RIM
             cover = width
-            if level == 1:
-                rim, scales = CLUMP_OUTLINE, (0.55,)
+            if level == 1 and layer > 0 and (layer + index) % 3 == 0:
+                rim = ()
+            elif level == 1:
+                cover *= 1.13
             elif level == 2:
-                rim, scales = CLUMP_OUTLINE[::2] if (index + layer) % 2 == 0 else (), ()
+                rim = CLUMP_OUTLINE[::2] if (index + layer) % 2 == 0 else ()
                 cover *= 1.24
             elif level == 3:
                 # Retain broad groups at the mantle and hem instead of isolated locks everywhere.
                 hem = layer == 0 or layer == len(starts) - 2
                 interval = 2 if len(starts) > 3 else 4
-                rim, scales = CLUMP_OUTLINE[::2] if hem and (index + layer) % interval == 0 else (), ()
+                rim = CLUMP_OUTLINE[::2] if hem and (index + layer) % interval == 0 else ()
                 cover *= 1.43
             pelt_clump(mesh, sample, rng, across, start + rng.uniform(-jitter, jitter),
-                       cover, rng.uniform(*lengths), rng.uniform(*flow), rng.choice(colors), scales, 0.018 * layer, rim)
+                       cover, rng.uniform(*lengths), rng.uniform(*flow), rng.choice(colors), 0.018 * layer, rim)
             across += width * rng.uniform(0.56, 0.87)
             index += 1
 
@@ -304,7 +296,7 @@ def add_legs(mesh, rng, level):
             lay_clumps(mesh, rng, leg_surface, level, span=(seam, seam + tau - 0.26),
                        starts=(-1.05, -1.54, -2.04), widths=(0.68, 1.24),
                        lengths=(0.49, 0.865), flow=(-0.26, 0.25), jitter=0.113,
-                       colors=(COAT, COAT, COAT, OCHRE, SHADOW), broad_width=0.91)
+                       colors=(COAT, COAT, COAT, OCHRE, SHADOW))
 
 
 def add_ear(mesh, side, level):
@@ -519,17 +511,20 @@ def add_tail(mesh, level):
 
 def build_mammoth(level=0) -> bpy.types.Object:
     palette = (
-        ("Umber coat", "714832", 0.94), ("Ochre wool", "8E5A38", 0.95),
-        ("Russet guard hairs", "A76A42", 0.93), ("Dark underwool", "503228", 0.96),
-        ("Trunk and feet", "634438", 0.84), ("Skin creases", "402922", 0.88),
+        ("Umber coat", "895739", 0.94), ("Ochre wool", "A97046", 0.95),
+        ("Russet guard hairs", "BC8057", 0.93), ("Dark underwool", "593528", 0.96),
+        ("Trunk and feet", "775344", 0.84), ("Skin creases", "402922", 0.88),
         ("Inner ear", "986549", 0.89), ("Toenails", "8F7564", 0.81),
         ("Ivory tusks", "DFCCA6", 0.59), ("Eye white and glint", "FFF1CE", 0.38),
         ("Amber iris", "AF6829", 0.47), ("Pupil", "201616", 0.29),
     )
-    materials = [pbr_material(label, color, roughness=roughness) for label, color, roughness in palette]
+    finishes = {COAT: "wool", OCHRE: "wool", RUSSET: "wool", SHADOW: "wool", HIDE: "hide", EAR: "hide"}
+    materials = [pbr_material(label, color, roughness=roughness, surface=finishes.get(i))
+                 for i, (label, color, roughness) in enumerate(palette)]
     mesh = bmesh.new()
     rng = Random(42)
     try:
+        mesh.loops.layers.uv.new("UVMap")
         add_coat(mesh, rng, level)
         add_legs(mesh, rng, level)
         add_head(mesh, rng, level)

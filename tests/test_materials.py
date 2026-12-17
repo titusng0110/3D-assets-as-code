@@ -1,6 +1,9 @@
-"""Validate PBR settings against Blender and the serialized glTF material."""
+"""Validate PBR settings against Blender and the detached material package."""
 
+from hashlib import sha256
+import json
 from pathlib import Path
+from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
@@ -10,6 +13,7 @@ import bmesh
 from lib.export import reset_scene, write_glb
 from lib.geometry import add_box, mesh_object
 from lib.glb import read_glb_json
+from lib.package import write_package
 from lib.materials import pbr_material
 
 
@@ -50,7 +54,7 @@ class MaterialTests(TestCase):
                 pbr_material("Invalid material", **{"color": "123456", **invalid})
             self.assertNotIn("Invalid material", bpy.data.materials)
 
-    def test_glb_serializes_material_defaults_alpha_sidedness_and_emission(self):
+    def test_package_serializes_material_defaults_alpha_sidedness_and_emission(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "materials.glb"
             mesh = bmesh.new()
@@ -63,12 +67,28 @@ class MaterialTests(TestCase):
                     pbr_material("Glass", "FFFFFF", opacity=0.35, double_sided=True),
                     pbr_material("Light", "F00000", emission_color="#80FF00", emission_strength=3),
                 ])
-                write_glb(path)
+                part = write_glb(path)
+                package = path.with_suffix(".materials.zip")
+                write_package(package, {path.name: part})
+                with ZipFile(package) as archive:
+                    self.assertEqual(archive.namelist(), ["manifest.json"])
+                    manifest = json.loads(archive.read("manifest.json"))
+                self.assertEqual(manifest["version"], 1)
+                model = manifest["models"][path.name]
+                self.assertEqual(model["sha256"], sha256(path.read_bytes()).hexdigest())
+                self.assertEqual(model["bindings"], [["Opaque", "Glass", "Light"]])
                 with path.open("rb") as stream:
                     document = read_glb_json(stream, path.stat().st_size)
             finally:
                 mesh.free()
-        materials = {material["name"]: material for material in document["materials"]}
+        for key in ("materials", "textures", "images", "samplers"):
+            self.assertNotIn(key, document)
+        self.assertNotIn("KHR_materials_emissive_strength", document.get("extensionsUsed", []))
+        for prim in document["meshes"][0]["primitives"]:
+            self.assertNotIn("material", prim)
+            self.assertNotIn("COLOR_0", prim["attributes"])
+            self.assertTrue({"TANGENT", "TEXCOORD_0"} <= prim["attributes"].keys())
+        materials = manifest["materials"]
         opaque, glass, light = (materials[name] for name in ("Opaque", "Glass", "Light"))
         self.assertEqual(opaque.get("alphaMode", "OPAQUE"), "OPAQUE")
         self.assertFalse(opaque.get("doubleSided", False))
@@ -81,3 +101,44 @@ class MaterialTests(TestCase):
         self.assertEqual(light["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], 3)
         self.assertAlmostEqual(light["emissiveFactor"][0], 0.2158605, places=7)
         self.assertEqual(light["emissiveFactor"][1:], [1, 0])
+
+    def test_texture_baking_is_shared_and_independent_of_geometry(self):
+        from assets.barrel import build_barrel
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "barrel_lod0.glb"
+            package = path.with_suffix(".zip")
+            build_barrel()
+            part = write_glb(path)
+            geometry = path.read_bytes()
+            write_package(package, {path.name: part})
+            with ZipFile(package) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+                self.assertEqual(len(archive.namelist()), 7)
+                for name in ("Oak", "Dark oak", "Light oak"):
+                    self.assertEqual(manifest["materials"][name]["surface"], "oak")
+                maps = manifest["surfaces"]["oak"]["maps"]
+                self.assertEqual(maps["ormh"]["channels"], "RGA")
+                for item in maps.values():
+                    self.assertTrue(archive.read(item["file"]).startswith(b"\x89PNG\r\n\x1a\n"))
+            reset_scene()
+            build_barrel()
+            bpy.data.materials["Oak"]["surface"] = "bark"
+            updated = write_glb(path)
+            self.assertEqual(geometry, path.read_bytes())
+            self.assertNotEqual(part, updated)
+
+    def test_fur_has_directional_variation_and_packed_relief(self):
+        from io import BytesIO
+        import numpy as np
+        from PIL import Image
+        from lib.surfaces import bake
+
+        info, maps = bake("wool")
+        self.assertGreater(info["heightScaleMeters"], 0)
+        with Image.open(BytesIO(maps["ormh"])) as image:
+            occlusion, roughness, metal, height = np.asarray(image, dtype=float).transpose(2, 0, 1)
+        self.assertTrue((metal == 255).all())
+        self.assertGreater(roughness.std(), 1)
+        self.assertLess(occlusion.min(), 255)
+        # Fibres run down the lock. A cross-section crosses many more strands.
+        self.assertGreater(abs(np.diff(height, axis=1)).mean(), abs(np.diff(height, axis=0)).mean())

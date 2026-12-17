@@ -49,7 +49,17 @@ def cloth_strip(mesh, stations, path, color, lift):
         front = [(px, front_y(stations, px, pz) - lift, pz) for px, pz in points]
         rear = [(px, y + 0.012, pz) for px, y, pz in reversed(front)]
         rows.append([mesh.verts.new(point) for point in (*front, *rear)])
-    close_loft(mesh, rows, color, start_material=SHADOW, end_material=SHADOW)
+    _, walls, _ = close_loft(mesh, rows, color, start_material=SHADOW, end_material=SHADOW)
+    if color == LAPEL:
+        uv = mesh.loops.layers.uv.active
+        distance = 0
+        for i, faces in enumerate(walls):
+            length = (rows[i][0].co - rows[i+1][0].co).length
+            for loop in faces[0].loops:
+                u = .065 if loop.vert in (rows[i][1], rows[i+1][1]) else 0
+                v = distance if loop.vert in rows[i] else distance + length
+                loop[uv].uv = (u, -v)
+            distance += length
 
 
 def add_lower_body(mesh, level):
@@ -274,16 +284,20 @@ def add_saber(mesh, level):
 
 def build_knight(level):
     palette = (
-        ('Slate tunic', '494D55'), ('Wrapped lapel', '68717B'), ('Deep charcoal linen', '30333B'),
+        ('Slate tunic', '5A606B'), ('Wrapped lapel', '8994A0'), ('Deep charcoal linen', '30333B'),
         ('Sand linen', 'C2AD89'), ('Weathered leather', '50392D'), ('Dark boot leather', '2E2729'),
         ('Warm skin', 'D79D73'), ('Skin shadow', 'AF764F'), ('Sandy brown hair', '795238'),
         ('Hair highlights', '97704F'), ('Eye white', 'EBDDC8'), ('Deep brown', '33241F'),
         ('Brushed brass', 'A7824E'),
     )
-    materials = [pbr_material(name, color, roughness=0.83, metallic=0.55 if i == BRASS else 0.0)
+    finishes = {TUNIC: "linen", LAPEL: "trim", LINEN: "linen", SHADOW: "linen",
+                LEATHER: "leather", SOLE: "leather", BRASS: "iron"}
+    materials = [pbr_material(name, color, surface=finishes.get(i),
+                              roughness=.54 if i in (LEATHER, BRASS) else .83, metallic=0.55 if i == BRASS else 0.0)
                  for i, (name, color) in enumerate(palette)]
     knight = bmesh.new()
     try:
+        knight.loops.layers.uv.new("UVMap")
         add_lower_body(knight, level)
         add_tunic(knight, level)
         add_guard(knight, level)
@@ -296,7 +310,7 @@ def build_knight(level):
     try:
         add_saber(saber, level)
         mesh_object('Lightsaber', saber, (
-            pbr_material('Blackened hilt', '343941', metallic=0.68, roughness=0.43),
+            pbr_material('Blackened hilt', '343941', metallic=0.68, roughness=0.43, surface='iron'),
             pbr_material('Machined emitter', 'ADB9C1', metallic=0.82, roughness=0.38),
             pbr_material('Emitter accent', 'B28B50', metallic=0.65, roughness=0.43),
             pbr_material('Green blade core', 'B6FFD2', roughness=0.5, emission_strength=2.1),

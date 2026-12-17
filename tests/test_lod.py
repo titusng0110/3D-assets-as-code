@@ -15,6 +15,7 @@ from lib.glb import glb_stats, layout_signature, read_glb_json
 ASSET = """
 import os
 import bpy
+from lib.materials import pbr_material
 
 def build(level):
     center = 0.55 if os.environ.get('PYTHONHASHSEED') == '179' else 0.45
@@ -25,6 +26,7 @@ def build(level):
         faces = [(i, (i + 1) % 4, 4) for i in range(4)]
     mesh = bpy.data.meshes.new('Test prop')
     mesh.from_pydata(vertices, [], faces)
+    mesh.materials.append(pbr_material("Stone", "775533"))
     obj = bpy.data.objects.new('Test prop', mesh)
     bpy.context.scene.collection.objects.link(obj)
     ROOT_EDIT
@@ -54,16 +56,17 @@ class LODTests(TestCase):
         self.enterContext(mock.patch.object(lod, "OUTPUT_DIR", self.output))
         self.console = self.enterContext(redirect_stdout(StringIO()))
 
-    def build(self, *, center="0.5", root_edit="pass", rig_edit="pass"):
+    def build(self, *, center="0.5", root_edit="pass", rig_edit="pass", verify_repeat=False):
         self.script.write_text(ASSET.replace("CENTER", center).replace("ROOT_EDIT", root_edit)
                                .replace("RIG_EDIT", rig_edit))
-        return lod.export_lods(self.script, run_path(str(self.script))["build"], levels=(0, 4))
+        return lod.export_lods(self.script, run_path(str(self.script))["build"], levels=(0, 4),
+                               verify_repeat=verify_repeat)
 
     def test_keeps_only_selected_levels_and_reports_exported_counts(self):
         self.output.mkdir()
         (self.output / "test_prop_lod2.glb").write_bytes(b"previous build")
         first, last = self.build()
-        self.assertEqual(set(self.output.iterdir()), {first, last})
+        self.assertEqual(set(self.output.iterdir()), {first, last, self.output / "test_prop.materials.zip"})
         self.assertEqual((glb_stats(first).triangles, glb_stats(last).triangles), (4, 2))
         self.assertEqual(glb_stats(first).bounds, glb_stats(last).bounds)
         self.assertEqual(self.console.getvalue().count("skipped"), 3)
@@ -80,8 +83,22 @@ class LODTests(TestCase):
 
     def test_detects_geometry_dependent_on_hash_seed(self):
         with self.assertRaisesRegex(ValueError, "fresh Python process"):
-            self.build(center="center")
+            self.build(center="center", verify_repeat=True)
         self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_rejects_material_drift_between_lods(self):
+        with self.assertRaisesRegex(ValueError, "differs between levels"):
+            self.build(root_edit='mesh.materials[0].node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = level / 4')
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_rejects_package_drift_without_replacing_previous_build(self):
+        self.output.mkdir()
+        previous = self.output / "test_prop.materials.zip"
+        previous.write_bytes(b"good")
+        with self.assertRaisesRegex(ValueError, r"materials.zip: Output changed"):
+            self.build(verify_repeat=True, root_edit='mesh.materials[0].node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = center')
+        self.assertEqual(previous.read_bytes(), b"good")
+        self.assertEqual(list(self.output.iterdir()), [previous])
 
     def test_rejects_pivot_drift(self):
         with self.assertRaisesRegex(ValueError, "root transform"):

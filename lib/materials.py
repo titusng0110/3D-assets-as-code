@@ -5,6 +5,8 @@ import re
 
 import bpy
 
+from lib.surfaces import FINISHES
+
 
 def _linear(channel: float) -> float:
     return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
@@ -20,7 +22,7 @@ def _rgba(color: str, name: str, alpha: float = 1.0) -> tuple[float, float, floa
 def pbr_material(
     name: str, color: str, *, metallic: float = 0.0, roughness: float = 0.7,
     emission_color: str | None = None, emission_strength: float = 0.0,
-    opacity: float = 1.0, double_sided: bool = False,
+    opacity: float = 1.0, double_sided: bool = False, surface: str | None = None,
 ) -> bpy.types.Material:
     """Create an opaque or alpha-blended PBR material. Emission defaults to base RGB."""
     for parameter, value in (("metallic", metallic), ("roughness", roughness), ("opacity", opacity)):
@@ -31,7 +33,11 @@ def pbr_material(
     base = _rgba(color, "color", opacity)
     emission = _rgba(color if emission_color is None else emission_color, "emission_color")
 
+    if surface is not None and surface not in FINISHES:
+        raise ValueError(f"Unknown surface {surface}")
     material = bpy.data.materials.new(name)
+    if surface:
+        material["surface"] = surface
     material.diffuse_color = base
     material.use_backface_culling = not double_sided
     if opacity < 1:
