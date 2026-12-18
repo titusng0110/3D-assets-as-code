@@ -26,26 +26,13 @@ Drag to rotate and scroll to zoom. Switch between the two levels of detail (LODs
 
 *The same Rust exports at LOD0 (top) and LOD4 (bottom), rendered in Blender. Lower LOD numbers give more detail for close views.*
 
-<details>
-<summary>Render this comparison sheet yourself</summary>
-
-After the Rust build, install [uv](https://docs.astral.sh/uv/) and run this optional command on a platform with a [Blender Python wheel](https://pypi.org/project/bpy/5.3.1/#files).
-
-```sh
-uv run python preview.py barrel --size 256 --samples 12
-```
-
-Open `output/barrel.preview.png`. The [preview script](preview.py) reads the existing GLBs and ZIP. Rebuild the model first whenever you change the source.
-
-</details>
-
 ## Start with what you can see
 
 You don’t need a finished design in your head. Pick one thing you’d like to change and one thing you’d like to keep. For example, ask a coding agent to follow [AGENTS.md](AGENTS.md) and give it this note.
 
 > Make the barrel wider in the middle. Keep the lid the same size and make the iron look worn where it sticks out.
 
-To try the shape edit by hand, open [barrel.rs](src/assets/barrel.rs). In `BODY_PROFILE`, change `[0.450, 0.385]` to `[0.450, 0.420]` and rebuild. Each pair gives the height and radius in metres. The lid stays put because you changed only the middle row. The hoops sample the same profile as the staves. To finish the exercise, restore the radius to `0.385` and rebuild. The reference tests check the original diameter.
+To try the shape edit by hand, open [barrel.rs](src/assets/barrel.rs). In `BODY_PROFILE`, change `[0.450, 0.385]` to `[0.450, 0.420]` and rerun the barrel command. Drop the new files into the viewer to see the change. Each pair gives the height and radius in metres. The lid stays put because you changed only the middle row. The hoops sample the same profile as the staves. To finish the exercise, restore the radius to `0.385` and rebuild. The reference tests check the original diameter.
 
 For a quick preview, run `cargo run --release --locked -- --no-ao barrel`. This skips the ambient occlusion (AO) rays that darken sheltered areas. Edge wear and texture detail stay in place. Omit the flag to restore contact shading.
 
@@ -96,10 +83,10 @@ Positions are in metres with Z up. Apply each object’s `matrix_world()` for wo
 
 Each **GLB** contains one level’s geometry and optional wear and exposure values. One **materials ZIP** holds the colours, textures and material assignments shared across levels. Keep the original filenames and use files from the same build. The ZIP records each GLB’s name and checksum.
 
-A standard GLB importer shows bare geometry. To display the finishes in your engine, apply the [material package](AGENTS.md#material-package-v1) as the [browser viewer](index.html) and [preview script](preview.py) do. All models are static, with no skeletons or animations.
+A standard GLB importer shows bare geometry. To display the finishes in your engine, apply the [material package](AGENTS.md#material-package-v1) as the [browser viewer](index.html) does. All models are static, with no skeletons or animations.
 
-## Port status
+## Compatibility and testing
 
-The six recipes run natively. The [Blender API subset](blender/README.md) targets 5.3.1 and has known limits on topology, options and numerical ordering. Run `cargo test --workspace --release --locked` for native tests. The original Python recipes remain available for [reference comparisons](AGENTS.md#verification). They are independent of the Rust runtime.
+The Rust engine implements a [subset of Blender 5.3.1](blender/README.md) for static modelling. The compatibility notes cover limits on topology, options and numerical ordering. Run `cargo test --workspace --release --locked` to check the mesh operations, asset recipes and exporter.
 
 The original project carries the [MIT notice](LICENSE). The Rust engine includes Blender translations under [GPL-2.0-or-later](blender/COPYING). See the [source and license notes](blender/README.md#source-and-license) before integrating it.

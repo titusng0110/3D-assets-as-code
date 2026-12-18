@@ -1,22 +1,21 @@
 # Instructions for coding agents
 
-Use Rust for static asset generation. Work from the repository root. Read the user’s request and `git status --short` before editing. Preserve local changes. Treat the Python code as a Blender 5.3.1 reference oracle. The native runtime must work without a Python interpreter, Blender, a graphics context or intermediate files.
+Use Rust for static asset generation. Work from the repository root. Read the user’s request and `git status --short` before editing. Preserve local changes. The native runtime must work without a Python interpreter, Blender, a graphics context or intermediate files.
 
 [Workflow](#workflow) · [Recipe template](#runnable-template) · [LODs](#lod-policy) · [Helpers](#choose-a-helper) · [Materials](#materials-and-uvs) · [Detail](#surface-detail) · [Package](#material-package-v1) · [Export](#build-pipeline) · [Verification](#verification) · [Troubleshooting](#troubleshooting)
 
 ## Workflow
 
-1. **Inspect the starting point.** Read the recipe, relevant helpers and tests, including local edits. Note the dimensions, pose, contact points, pivots, root names, palette and supported levels. For a revision, save a baseline outside `output/` before rebuilding. Each preview replaces the previous sheet.
+1. **Inspect the starting point.** Read the recipe, relevant helpers and tests, including local edits. Note the dimensions, pose, contact points, pivots, root names, palette and supported levels. For a revision, save the original GLBs, matching ZIP and screenshots outside `output/` before rebuilding.
 2. **Turn the feedback into a specific edit.** Identify what must stay fixed. For “less glossy”, increase roughness. For “deeper blue”, adjust the model’s palette. For “shaggier”, compare the outline and the fine strands. Longer locks change geometry, finer strands change a finish. Check every user of a shared finish before changing it.
 3. **Build from large forms to details.** Model the silhouette, gaps, overlaps and contact surfaces. Fit details to the actual sections. Assign every face a material slot. Finish topology before final UVs and wear, then position every object before occlusion. Apply the edit consistently across levels. Preserve LOD0 when adding only a distant level.
 4. **Build and inspect.** Check the exit status before trusting files in `output/`. Compare matching views, correct the source and repeat. Never patch a GLB, ZIP or preview by hand.
 5. **Verify and report.** Give the changed models, levels, triangle counts, package, tests, views inspected and any unverified details. Keep build products, caches and local previews out of Git. Keep [README.md](README.md) focused on what people can build and how to try it.
 
-For a barrel revision, run the first command to build the exports. The optional second command uses Blender to render those same files into `output/barrel.preview.png`. See [visual review](#visual-review) for requirements and alternatives.
+For a barrel revision, build both levels and the material package, then [review them in the browser](#visual-review).
 
 ```sh
 cargo run --release --locked -- barrel
-uv run python preview.py barrel
 ```
 
 ## Scope of the Blender API
@@ -89,7 +88,7 @@ pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
 }
 ```
 
-Add `pub mod beacon;` in [src/assets/mod.rs](src/assets/mod.rs) and `("beacon", &[0, 4], beacon::create),` inside `ASSETS` in [src/main.rs](src/main.rs). Run `cargo run --release --locked -- beacon`. Expect `output/beacon_lod0.glb` (412 triangles), `output/beacon_lod4.glb` (108) and `output/beacon.materials.zip`. Run `uv run python preview.py beacon` to compare both rows. The registry key sets the file prefix. The object name sets the scene root.
+Add `pub mod beacon;` in [src/assets/mod.rs](src/assets/mod.rs) and `("beacon", &[0, 4], beacon::create),` inside `ASSETS` in [src/main.rs](src/main.rs). Run `cargo run --release --locked -- beacon`. Expect `output/beacon_lod0.glb` (412 triangles), `output/beacon_lod4.glb` (108) and `output/beacon.materials.zip`. Load all three files together in [index.html](index.html) to compare the two levels. The registry key sets the file prefix. The object name sets the scene root.
 
 A bare LOD such as `beacon::create(4)?` enables geometry AO. Forward `bake_ao` to each `DetailArgs` so callers can skip it per build. For a smaller example, see the [tested box](pipeline/src/lib.rs).
 
@@ -184,7 +183,7 @@ let args = DetailArgs { bake_ao, samples: 16, ..Default::default() };
 bake_detail(&mut objects, 0.065, args, &[(1, weights)])?;
 ```
 
-The optional GLB `_DETAIL` is a normalized unsigned-byte VEC4. R stores `1 - strength × (1 - accessibility)`, G stores wear, B is zero and A is one. The viewers mix the base colour toward `wearColor` in linear space, multiply by R and retain the maps and opacity. Engines may ignore both masks.
+The optional GLB `_DETAIL` is a normalized unsigned-byte VEC4. R stores `1 - strength × (1 - accessibility)`, G stores wear, B is zero and A is one. The viewer mixes the base colour toward `wearColor` in linear space, multiplies by R and retains the maps and opacity. Engines may ignore both masks.
 
 Use `cargo run --release --locked -- --no-ao barrel` for quick iteration. It skips visibility rays, retains wear and texture cavities, sets accessibility to 1 and omits the attribute on objects without wear input. Rebuild with default shading for final review.
 
@@ -208,7 +207,7 @@ Each used finish currently writes three PNGs under `<finish>/`. Uniform material
 | `normal.png` | Linear tangent-space XYZ with +Y up. Apply `normalStrength`. |
 | `ormh.png` | Linear R occlusion, G roughness, B metallic, A height. Current bakes use R, G and A. Blue stays at 1 so the metallic factor is unchanged. White means high. |
 
-Both preview tools support optional sRGB `emission` maps. Current assets use uniform emission. Height is available to other renderers. Neither review tool implements parallax. When changing the format, update the writer, [index.html](index.html), [preview.py](preview.py) and tests together.
+The viewer supports optional sRGB `emission` maps. Current assets use uniform emission. Height is available to other renderers. The viewer does not implement parallax. When changing the format, update the writer, [index.html](index.html) and tests together.
 
 ## Build pipeline
 
@@ -240,33 +239,28 @@ git status --short
 ```
 
 - Run `cargo test -p blender` or `cargo test -p pipeline` for isolated checks. Test winding before normal correction, adjacency and ID validity after topology changes, UV seams and world-space pivot invariants. Check [native builds](tests/native.rs), material bindings, masks, budget failures and publication rollback where relevant.
-- For port parity, `uv run python tools/compare_assets.py --strict` builds Rust and Blender exports in temporary directories and compares counts, object and material grouping, bounds and corresponding positions, normals and UVs. The full run requires matching recipe sets, currently six models and 21 LODs. An intentional change to an existing design may differ from its reference. Explain the expected differences and check the unaffected properties. Append names to check a subset. Use explicit topology fixtures for connectivity and triangle ordering.
-- Preserve the Python references in `assets/`, `lib/` and `surfaces/`. Never change a reference to make a comparison pass. A new Rust-only recipe has no Blender baseline. Report that gap and run focused comparisons on the existing models. Never silently skip missing files.
+- For model changes, compare the exported levels with the recipe’s Rust regression tests and the saved baseline. The six current recipes produce 21 GLBs and six ZIPs. Explain any changes to counts, bounds, materials or pivots before updating expectations.
+- For Blender compatibility changes, record the reference build and inputs in a focused Rust test. Check observable behaviour directly, including topology and ordering where relevant. Keep the tests runnable with Cargo alone.
 
 ### Visual review
 
 Open the local [viewer](index.html) with internet access for its libraries. Drop one asset’s GLBs and matching ZIP together. Orbit, zoom and switch LODs without moving the camera. Check close and distant views, especially gaps, ground contact, clipping, missing faces, grain direction, UV seams, transparency and dark joints.
 
-For repeatable comparison sheets, use [uv](https://docs.astral.sh/uv/) with the dependencies in [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) on a platform with a Blender 5.3.1 Python wheel. These tools are optional for native generation. **Build with Cargo first.** Running the Python recipe would overwrite the Rust exports.
+For the barrel, select `barrel_lod0.glb`, `barrel_lod4.glb` and `barrel.materials.zip` together. Keep the ZIP closed. After rebuilding, select the new files again. The viewer reads local files and checks each GLB against its manifest entry.
 
-```sh
-uv run python preview.py barrel
-uv run python preview.py barrel --levels 0 4 --size 640 --samples 8
-```
-
-[preview.py](preview.py) checks each selected GLB’s digest, applies the ZIP and renders a Cycles row per level. The three-quarter, front, side and back columns reuse orthographic cameras fitted to the finest selected level. Defaults are all built levels, 384 pixels per view and four samples. Each invocation replaces `output/barrel.preview.png`. Inspect the actual sheet at full and reduced size. Compare against the saved baseline and note any checks you could not perform.
+For before-and-after comparisons, use the same framing, scale and lighting. Capture three-quarter, front, side and back views, then compare at the intended screen size. Report any views or checks you could not complete.
 
 ### README images
 
-- For [the barrel comparison](docs/images/barrel-lods.png), build the default Rust barrel and run `uv run python preview.py barrel --size 256 --samples 12`. Inspect the PNG, verify both triangle counts and copy it to `docs/images/barrel-lods.png`.
-- For [the mammoth and barrel](docs/images/mammoth-and-barrel.jpg), build both models. Use `preview.assemble(path, manifest, archive)` with each LOD0 GLB and matching ZIP before importing both temporary GLBs into one Blender scene. Keep display scaling, lights and ground local to the render. Preserve source dimensions. Review the JPEG at README width and disclose the enlarged barrel in the caption.
+- For [the barrel comparison](docs/images/barrel-lods.png), use the default Rust build with AO enabled. Match the four views across LOD0 and LOD4. Check the triangle labels against the CLI output.
+- For [the mammoth and barrel](docs/images/mammoth-and-barrel.jpg), use both LOD0 meshes with their matching material packages. Keep display scaling, lights and ground local to the presentation. Preserve source dimensions, review at README width and disclose the enlarged barrel in the caption.
 
 ## Troubleshooting
 
 | Symptom | First check |
 | --- | --- |
 | Unknown asset or unsupported level | Module declaration, CLI registry key, level list and recipe match arms |
-| Stale sheet or missing package | Build exit status, original names and matching GLB digests. Rerun the preview after a successful build |
+| Stale view or missing package | Check build exit status, original names and matching GLB digests. Reload the GLBs and ZIP together |
 | No LOD selector | Select multiple levels of the same stem with their ZIP |
 | Stretched or rotating texture | Every UV0 corner, seam placement, local units and tile scale across levels |
 | Missing or dark faces | Winding, collapsed sections, slot order and backface culling. Compare with `--no-ao` to isolate contact shading |

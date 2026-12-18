@@ -38,7 +38,7 @@ Set authored normals through `Mesh::normals_split_custom_set` or `Mesh::normals_
 
 ## Compatibility boundaries
 
-This crate targets a fixed subset for procedural static modelling. Concrete recipe needs determine when to add an operation. The oracle compares the supplied assets and selected operator inputs. It does not prove parity for other inputs.
+This crate targets a fixed subset for procedural static modelling. Concrete recipe needs determine when to add an operation. The Rust regression tests check selected results recorded from Blender. Other inputs may differ.
 
 | Area | Current boundaries |
 | --- | --- |
