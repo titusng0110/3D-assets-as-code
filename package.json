@@ -1,0 +1,10 @@
+{
+  "name": "static-assets-preview",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "devDependencies": {
+    "@google/model-viewer": "4.4.0",
+    "fflate": "0.8.2",
+    "playwright-core": "1.66.0"
+  }
+}
