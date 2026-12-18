@@ -36,9 +36,27 @@ Element handles are local to one mesh. Use `.id` for a stable slot and `.index` 
 
 Set authored normals through `Mesh::normals_split_custom_set` or `Mesh::normals_split_custom_set_from_vertices`. Read the result from `corner_normals`. Like Blender, the mesh stores two signed 16-bit angle factors per corner in `custom_normals`. The reference frame follows the edges of the smooth faces meeting at that vertex. Scaling, editing positions and reversing winding rebuild the frame, so even corners of the same triangle can respond differently. Expect small rounding differences from the input directions.
 
+## Frozen BMesh operators
+
+These 68 functions make up the complete `bmesh::ops` set. The rest of the public Blender subset is also frozen. Compose these operations in recipes or reusable `pipeline` helpers. See the [agent guide](../AGENTS.md#adding-shared-helpers) for where to put new modelling logic.
+
+| Task | Operators |
+| --- | --- |
+| Primitives | `create_vert`, `create_circle`, `create_cone`, `create_cube`, `create_grid`, `create_icosphere`, `create_quadsphere`, `create_uvsphere` |
+| Transforms and symmetry | `translate`, `rotate`, `scale`, `transform`, `mirror`, `symmetrize` |
+| Copy and orientation | `duplicate`, `reverse_faces`, `recalc_face_normals` |
+| Extrusion and thickness | `extrude_face_region`, `extrude_discrete_faces`, `extrude_edge_only`, `extrude_vert_indiv`, `solidify` |
+| Bevels and insets | `bevel`, `inset_region`, `inset_individual` |
+| Cutting and connections | `bisect_plane`, `bisect_edges`, `split`, `split_edges`, `connect_verts`, `connect_vert_pair`, `connect_verts_concave`, `connect_verts_nonplanar` |
+| Bridging and filling | `bridge_loops`, `edgeloop_fill`, `holes_fill`, `triangle_fill`, `grid_fill`, `triangulate`, `beautify_fill`, `poke` |
+| Subdivision | `subdivide_edges`, `subdivide_edgering`, `unsubdivide` |
+| Welding and cleanup | `find_doubles`, `remove_doubles`, `weld_verts`, `pointmerge`, `delete`, `collapse`, `dissolve_degenerate`, `dissolve_edges`, `dissolve_faces`, `dissolve_verts`, `dissolve_limit`, `join_triangles` |
+| Shaping and smoothing | `smooth_vert`, `smooth_laplacian_vert`, `planar_faces`, `flatten`, `circularize`, `relax_edge_loops`, `space_edge_loops_evenly` |
+| Other topology | `convex_hull`, `spin`, `wireframe`, `region_extend`, `offset_edgeloops` |
+
 ## Compatibility boundaries
 
-This crate targets a fixed subset for procedural static modelling. Concrete recipe needs determine when to add an operation. The Rust regression tests check selected results recorded from Blender. Other inputs may differ.
+The Rust regression tests check selected results recorded from Blender. Other inputs may differ.
 
 | Area | Current boundaries |
 | --- | --- |
@@ -49,10 +67,10 @@ This crate targets a fixed subset for procedural static modelling. Concrete reci
 | Cleanup and organic operations | Limited dissolve, competing triangle joins, constrained selections and smoothing have restricted modes. UV sphere pole order is deterministic and can differ from Blender. |
 | Additional topology | Convex hull accepts noncoplanar loose points. Spin extrudes vertices and edges or duplicates geometry. Wireframe accepts convex untextured faces. Edge-loop offsets support nonbranching strips. |
 | Mesh processing | Static corner normals and MikkTSpace tangents. Mesh validation detects invalid buffers and does not reproduce Blender’s full repair procedure. Object queries use local coordinates. |
-| Optional modifiers | No recipe requires modifier evaluation. No modifier stack or optional modifier implementations are included. |
+| Modifiers | Modifier evaluation and the modifier stack are outside the frozen subset. |
 
 ## Source and license
 
-The reference is [Blender 5.3.1 at 6dba84d904e6](https://github.com/blender/blender/tree/6dba84d904e6). Rust translations include work by the Blender Authors and NaN Holding BV. File headers retain applicable copyright and SPDX notices. See the [GPL text](COPYING). The original MIT notice at the repository root remains in place for the pre-existing code. The combined engine includes GPL-covered code.
+The reference is [Blender 5.3.1 at 6dba84d904e6](https://github.com/blender/blender/tree/6dba84d904e6). Rust translations include work by the Blender Authors and NaN Holding BV. File headers retain applicable copyright and SPDX notices. See the [GPL text](./COPYING). The original MIT notice at the repository root remains in place for the pre-existing code. The combined engine includes GPL-covered code.
 
 Reference areas include Blender’s `source/blender/bmesh/operators`, `blenkernel/intern/mesh_normals.cc`, `blenlib`, and `python/mathutils`. The Rust implementation also uses `glam`, `spade` and `bevy_mikktspace`. See the manifests and workspace lockfile for dependencies and versions.

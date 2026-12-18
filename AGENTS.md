@@ -2,7 +2,23 @@
 
 Use Rust for static asset generation. Work from the repository root. Read the user’s request and `git status --short` before editing. Preserve local changes. The native runtime must work without a Python interpreter, Blender, a graphics context or intermediate files.
 
-[Workflow](#workflow) · [Recipe template](#runnable-template) · [LODs](#lod-policy) · [Helpers](#choose-a-helper) · [Materials](#materials-and-uvs) · [Detail](#surface-detail) · [Package](#material-package-v1) · [Export](#build-pipeline) · [Verification](#verification) · [Troubleshooting](#troubleshooting)
+[Frozen API](#frozen-blender-api) · [Shared helpers](#adding-shared-helpers) · [Workflow](#workflow) · [Recipe template](#runnable-template) · [LODs](#lod-policy) · [Helpers](#choose-a-helper) · [Materials](#materials-and-uvs) · [Detail](#surface-detail) · [Package](#material-package-v1) · [Export](#build-pipeline) · [Verification](#verification) · [Troubleshooting](#troubleshooting)
+
+## Frozen Blender API
+
+**Never expand the Blender subset.** The [68 BMesh operators](blender/README.md#frozen-bmesh-operators) are the complete set of `bmesh::ops` primitives for procedural modelling. Keep their exact names and membership fixed. The existing BMesh element API, utilities, `mathutils` and `bpy::types` remain available and frozen too.
+
+- During asset work, treat `blender/` as read-only. Never add, replace, rename or alias operators, expose new Blender functions, methods, types or options, or introduce modifiers. A recipe needing an unsupported operation, including a Boolean, does not lift the freeze.
+- Use an [existing helper](#choose-a-helper) when it fits. Otherwise compose the supported primitives, construct vertices and faces directly, or change how the shape is built. Assign UVs and other corner data during construction when possible. Report any remaining limitation.
+- Maintenance of existing implementations may fix behaviour, improve performance and add regression tests within the frozen API. Preserve the supported contracts and layer boundaries.
+
+## Adding shared helpers
+
+You may add a helper to [`pipeline/src/`](pipeline/src/lib.rs) when it solves a current modelling problem and the same algorithm would be useful across many future assets. A first use is enough if you can describe how unrelated models would reuse it. Keep one-off construction private to the [asset recipe](src/assets/).
+
+- Build on the frozen API, existing helpers and ordinary Rust math. Use the relevant pipeline module. Avoid wrappers that only rename an operator or recreate an unsupported Blender API.
+- Accept general inputs such as paths, dimensions, material slots and resolution. Keep artistic choices, placement, seeds and LOD decisions in the recipe. For example, a sweep along a path can shape a tusk, a pipe or a railing. The curve of a particular mammoth’s tusk stays in its recipe.
+- Add focused tests independent of any one model. Document the helper’s inputs, units, return values and constraints in this guide and add it to [Choose a helper](#choose-a-helper) where appropriate.
 
 ## Workflow
 
@@ -18,12 +34,6 @@ For a barrel revision, build both levels and the material package, then [review 
 cargo run --release --locked -- barrel
 ```
 
-## Scope of the Blender API
-
-The supported Blender API is a deliberately selected subset for procedural static asset generation. Full Blender API coverage is not a project objective. Introduce additional operators only when concrete modelling requirements justify their implementation.
-
-Keep the existing BMesh operator set frozen. Build recipes with the current tools first. Fix observable differences in existing operations and add small Blender regression cases before expanding the API. When a recipe hits a limitation, record the exact geometry it needs and why existing operations cannot produce it reasonably. Defer Boolean operations until then. Assign UVs and other corner data during construction when possible.
-
 ## Layer boundaries
 
 | Layer | Owns | Must remain independent of |
@@ -32,11 +42,11 @@ Keep the existing BMesh operator set frozen. Build recipes with the current tool
 | [pipeline](pipeline/src/lib.rs) | Geometry, transforms, material creation, baking, detail, validation and serialization | Individual models and the Blender runtime |
 | [static_assets](src/assets/mod.rs) | Model-specific construction and parameters | Other recipes, file I/O and global scene state |
 
-Preserve the names, mathematical conventions, fields, defaults and error behavior of the supported Blender subset. Consult [compatibility notes](blender/README.md) before using an uncommon configuration. Return explicit errors for unsupported options. Compare operator changes with Blender 5.3.1 build `6dba84d904e6`, including invalid inputs, returned elements, winding, topology, normals and UV interpolation. Preserve source notices and licensing for translations. Exclude rendering, animation, rigging, physics, interactive editing and speculative modifier support.
+Preserve the names, mathematical conventions, fields, defaults and error behavior of the supported Blender subset. Consult [compatibility notes](blender/README.md) before using an uncommon configuration. Return explicit errors for unsupported options. Compare operator changes with Blender 5.3.1 build `6dba84d904e6`, including invalid inputs, returned elements, winding, topology, normals and UV interpolation. Preserve source notices and licensing for translations. Exclude rendering, animation, rigging, physics, interactive editing and modifiers.
 
 ## Recipe contract
 
-Keep one file per model in [src/assets/](src/assets/), with one public `create(options: impl Into<crate::BuildOptions>) -> Result<Asset>` function and private helpers. Import `pipeline::prelude::*` for the recipe types and helpers. Return owned objects directly. Keep proportions, pose, resolution, colour choices and seeds in the recipe. Use stable construction order and local seeded generators. Avoid file I/O, shell commands, clocks, global state and serialization in `create`. A sweep can serve horns and beams. The placement of a dragon’s horns belongs in its recipe.
+Keep one file per model in [src/assets/](src/assets/), with one public `create(options: impl Into<crate::BuildOptions>) -> Result<Asset>` function and private helpers. Import `pipeline::prelude::*` for the recipe types and helpers. Return owned objects directly. Keep proportions, pose, resolution, colour choices and seeds in the recipe. Use stable construction order and local seeded generators. Avoid file I/O, shell commands, clocks, global state and serialization in `create`.
 
 | Example | Pattern to reuse | LODs |
 | --- | --- | --- |
