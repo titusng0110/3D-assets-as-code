@@ -29,8 +29,17 @@ struct Node {
     // Preorder traversal jumps here when this subtree is excluded.
     skip: usize,
 }
+const LEAF_SIZE: usize = 4;
 impl Node {
-    fn intersects(&self, p: Vec3, d: Vec3, limit: f32) -> bool {
+    #[inline]
+    fn intersects(&self, p: Vec3, d: Vec3, inverse: Vec3, limit: f32) -> bool {
+        // A single reciprocal per ray amortizes slab tests over the entire tree.
+        // Keep exact parallel-axis handling on boundaries (0 * infinity is NaN).
+        if inverse.is_finite() {
+            let a = (self.lo - p) * inverse;
+            let b = (self.hi - p) * inverse;
+            return a.min(b).max_element().max(0.) <= a.max(b).min_element().min(limit);
+        }
         let mut min = 0.0_f32;
         let mut max = limit;
         for i in 0..3 {
@@ -51,7 +60,7 @@ impl Node {
         true
     }
     fn leaf(&self) -> bool {
-        self.end - self.begin <= 4
+        self.end - self.begin <= LEAF_SIZE
     }
 }
 
@@ -112,6 +121,8 @@ impl BVHTree {
             }
         }
         if !tree.triangles.is_empty() {
+            let leaves = tree.triangles.len().div_ceil(LEAF_SIZE).next_power_of_two();
+            tree.nodes.reserve(2 * leaves - 1);
             tree.partition(0, tree.triangles.len());
         }
         Ok(tree)
@@ -120,7 +131,14 @@ impl BVHTree {
     fn partition(&mut self, begin: usize, end: usize) {
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = -lo;
+        let mut center_min = lo;
+        let mut center_max = hi;
         for t in &self.triangles[begin..end] {
+            // A long triangle can span the whole box even when its neighbors
+            // are clustered. Split where the centers actually differ.
+            let center = t.p[0] + t.p[1] + t.p[2];
+            center_min = center_min.min(center);
+            center_max = center_max.max(center);
             for p in t.p {
                 lo = lo.min(p);
                 hi = hi.max(p);
@@ -137,7 +155,7 @@ impl BVHTree {
             skip: 0,
         });
         if !self.nodes[i].leaf() {
-            let extent = hi - lo;
+            let extent = center_max - center_min;
             let axis = if extent.x >= extent.y.max(extent.z) {
                 0
             } else if extent.y >= extent.z {
@@ -162,10 +180,11 @@ impl BVHTree {
         let mut best = None;
         let mut limit = distance.min(f32::MAX);
         let ray = Watertight::new(d);
+        let inverse = d.recip();
         let mut index = 0;
         while index < self.nodes.len() {
             let node = &self.nodes[index];
-            if !node.intersects(origin, d, limit) {
+            if !node.intersects(origin, d, inverse, limit) {
                 index = node.skip;
                 continue;
             }

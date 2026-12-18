@@ -139,7 +139,8 @@ fn add_hoop(mesh: &mut BMesh, angles: &[f32], center: f32, detailed: bool) -> Re
     Ok(())
 }
 
-pub fn create(lod: u8) -> Result<Asset> {
+pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
+    let crate::BuildOptions { lod, bake_ao } = options.into();
     if !matches!(lod, 0 | 4) {
         return Err(format!("Unsupported barrel LOD {lod}"));
     }
@@ -250,6 +251,7 @@ pub fn create(lod: u8) -> Result<Asset> {
         &mut objects,
         0.065,
         DetailArgs {
+            bake_ao,
             samples: 32,
             strength: if detailed { 0.74 } else { 0.32 },
             ..Default::default()

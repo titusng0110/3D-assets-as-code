@@ -1,8 +1,10 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! Deterministic static modelling operators. Geometry elements are stable BMesh IDs.
 pub use super::extended::*;
 use crate::{Result, bmesh::types::BMesh};
 use glam::{Mat4, Vec2, Vec3};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Default, Debug)]
 pub struct Geometry {
@@ -135,45 +137,103 @@ pub fn duplicate(m: &mut BMesh, args: DuplicateArgs) -> Result<DuplicateResult> 
     Ok(r)
 }
 
-/// Propagate consistent winding across manifold edges. Closed shells are
-/// orientable independently, including when they share a vertex.
-pub fn recalc_face_normals(m: &mut BMesh, faces: &[usize]) -> Result<()> {
-    if faces.iter().any(|&f| !m.faces.contains(f)) {
-        return Err("invalid face".into());
+// Blender bmo_normals.cc, recalc_face_normals_find_index (6dba84d904e6).
+// For open surfaces signed volume is ambiguous. Find the outermost corner,
+// breaking ties by edge direction, then alignment of the corner normal.
+fn outward_seed(m: &BMesh, group: &[usize]) -> (usize, bool) {
+    let mut center = Vec3::ZERO;
+    let mut area = 0.;
+    let scale = 1. / group.len() as f32;
+    for &id in group {
+        let f = &m.faces[id];
+        let weight = f.calc_area(m);
+        center += f.calc_center_median_weighted(m) * (scale * weight);
+        area += weight;
     }
-    let selected: HashSet<_> = faces.iter().copied().collect();
-    let mut flips = HashMap::new();
-    for &start in faces {
-        if flips.contains_key(&start) {
+    if area != 0. {
+        center *= area.recip();
+    }
+    let mut best = (f32::EPSILON, f32::MIN, f32::MIN);
+    let mut seed = (group[0], false);
+    for &id in group {
+        let f = &m.faces[id];
+        for &l in &f.loops {
+            let corner = &m.loops[l];
+            let p = m.verts[corner.vert].co;
+            let offset = p - center;
+            let d2 = offset.length_squared();
+            if d2 < best.0 {
+                continue;
+            }
+            let dir = offset * d2.sqrt().recip();
+            let [a, b] = [corner.link_loop_next, corner.link_loop_prev]
+                .map(|n| m.verts[m.loops[n].vert].co - p);
+            if a.length() <= f32::EPSILON || b.length() <= f32::EPSILON {
+                continue;
+            }
+            let (a, b) = (a.normalize(), b.normalize());
+            let edge = dir.dot(a).max(dir.dot(b));
+            let mut normal = a.cross(b);
+            if normal.length() <= f32::EPSILON {
+                continue;
+            }
+            normal = normal.normalize();
+            if normal.dot(f.normal) < 0. {
+                normal = -normal;
+            }
+            let alignment = dir.dot(normal);
+            let score = (d2, edge, alignment.abs());
+            if score > best {
+                best = score;
+                seed = (id, alignment < 0.);
+            }
+        }
+    }
+    seed
+}
+
+/// Orient entire manifold components in mesh order, flipping only selected faces.
+pub fn recalc_face_normals(m: &mut BMesh, faces: &[usize]) -> Result<()> {
+    let size = m.faces.capacity_slots();
+    let mut selected = vec![false; size];
+    for &f in faces {
+        if !m.faces.contains(f) {
+            return Err("invalid face".into());
+        }
+        selected[f] = true;
+    }
+    let mut flips = vec![None; size];
+    let mut stack = Vec::new();
+    let mut group = Vec::new();
+    for start in 0..size {
+        if !m.faces.contains(start) || flips[start].is_some() {
             continue;
         }
-        let mut queue = VecDeque::from([start]);
-        let mut component = Vec::new();
-        flips.insert(start, false);
-        let origin = m.verts[m.faces[start].verts[0]].co;
-        let mut volume = 0.;
-        while let Some(f) = queue.pop_front() {
-            let face = &m.faces[f];
-            component.push(f);
-            let p = m.verts[face.verts[0]].co - origin;
-            for w in face.verts[1..].windows(2) {
-                let v = p.dot((m.verts[w[0]].co - origin).cross(m.verts[w[1]].co - origin));
-                volume += if flips[&f] { -v } else { v };
-            }
-            for &l in &face.loops {
+        stack.push(start);
+        group.clear();
+        flips[start] = Some(false);
+        while let Some(f) = stack.pop() {
+            group.push(f);
+            for &l in &m.faces[f].loops {
                 let a = &m.loops[l];
                 if m.edges[a.edge].link_faces.len() != 2 {
                     continue;
                 }
                 let b = &m.loops[a.link_loop_radial_next];
-                if !flips.contains_key(&b.face) {
-                    flips.insert(b.face, flips[&f] ^ (a.vert == b.vert));
-                    queue.push_back(b.face);
+                if flips[b.face].is_none() {
+                    flips[b.face] = Some(flips[f].unwrap() ^ (a.vert == b.vert));
+                    stack.push(b.face);
                 }
             }
         }
-        for f in component {
-            if selected.contains(&f) && (flips[&f] ^ (volume < 0.)) {
+        if !group.iter().any(|&f| selected[f]) {
+            continue;
+        }
+        // Parity was propagated relative to start. Rebase it on Blender's seed.
+        let (seed, inward) = outward_seed(m, &group);
+        let reverse = flips[seed].unwrap() ^ inward;
+        for &f in &group {
+            if selected[f] && (flips[f].unwrap() ^ reverse) {
                 m.normal_flip(f);
             }
         }

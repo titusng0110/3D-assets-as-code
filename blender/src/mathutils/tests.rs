@@ -397,3 +397,27 @@ fn sweep_contours_and_holes() {
         ]
     );
 }
+
+// BVHTree.FromPolygons + ray_cast in Blender 5.3.1, including parallel slab boundaries.
+#[test]
+fn bvh_oblique_and_boundary_hits_across_partitions() {
+    let mut points = vec![];
+    let mut faces = vec![];
+    for i in 0..7 {
+        let v = Vec3::Z * (i as f32);
+        points.extend([v, v + 2. * Vec3::X, v + 2. * Vec3::Y]);
+        faces.push([3 * i, 3 * i + 1, 3 * i + 2]);
+    }
+    let tree = BVHTree::FromPolygons(&points, &faces, true, 0.).unwrap();
+    let p = Vec3::new(0., 0.5, 8.);
+    assert_eq!(tree.ray_cast(p, -Vec3::Z, 2.), None);
+    assert_eq!(
+        tree.ray_cast(p, -Vec3::Z, 2.01),
+        Some((p - 2. * Vec3::Z, Vec3::Z, 6, 2.))
+    );
+    assert_eq!(tree.ray_cast(p - 0.001 * Vec3::X, -Vec3::Z, 10.), None);
+    let (hit, normal, face, distance) = tree.ray_cast(p, Vec3::new(1., 0., -2.), 10.).unwrap();
+    assert!(hit.distance(Vec3::new(1., 0.5, 6.)) < 1e-6);
+    assert_eq!((normal, face), (Vec3::Z, 6));
+    assert!((distance - 5f32.sqrt()).abs() < 1e-6);
+}

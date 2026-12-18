@@ -36,7 +36,7 @@ Element handles are local to one mesh. Use `.id` for a stable slot and `.index` 
 
 ## Compatibility boundaries
 
-This is a port of the operations exercised by the assets and a growing set of general operators. It is not a drop-in implementation of arbitrary Blender scripts. The oracle compares the supplied assets and selected operator inputs. It does not prove parity for other inputs.
+This crate targets a fixed subset for procedural static modelling. Concrete recipe needs determine when to add an operation. The oracle compares the supplied assets and selected operator inputs. It does not prove parity for other inputs.
 
 | Area | Current boundaries |
 | --- | --- |

@@ -677,7 +677,8 @@ fn add_saber(mesh: &mut BMesh, lod: u8) -> Result<()> {
     Ok(())
 }
 
-pub fn create(lod: u8) -> Result<Asset> {
+pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
+    let crate::BuildOptions { lod, bake_ao } = options.into();
     if !matches!(lod, 0 | 3 | 4) {
         return Err(format!("Jedi knight has no LOD{lod}"));
     }
@@ -817,6 +818,7 @@ pub fn create(lod: u8) -> Result<Asset> {
         &mut objects,
         0.092,
         DetailArgs {
+            bake_ao,
             strength: 0.36,
             ..Default::default()
         },

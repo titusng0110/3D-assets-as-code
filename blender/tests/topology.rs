@@ -229,3 +229,50 @@ fn authored_corner_normals_survive_updates() -> Result<()> {
     assert_eq!(mesh.corner_normals, [Vec3::Z; 3]);
     Ok(())
 }
+
+#[test]
+fn recalc_open_patch_uses_mesh_order_and_only_flips_selected_faces() -> Result<()> {
+    for (selection, expected) in [
+        (&[1, 0][..], [1., 1.]),
+        (&[0, 1][..], [1., 1.]),
+        (&[1][..], [1., 1.]),
+        (&[0][..], [1., -1.]),
+    ] {
+        let mut m = new();
+        for v in [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y] {
+            m.verts.new(v);
+        }
+        m.faces_mut().new(&[0, 1, 2])?;
+        m.faces_mut().new(&[0, 3, 2])?;
+        m.normal_update();
+        recalc_face_normals(&mut m, selection)?;
+        assert_eq!(
+            [m.faces[0].normal.z, m.faces[1].normal.z],
+            expected,
+            "{selection:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn recalc_folded_patch_finds_outward_side_without_a_closed_volume() -> Result<()> {
+    for (height, z) in [(-2., 1.), (2., -1.)] {
+        let mut m = new();
+        for v in [
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::X + Vec3::Y,
+            Vec3::Y + height * Vec3::Z,
+        ] {
+            m.verts.new(v);
+        }
+        m.faces_mut().new(&[0, 1, 2])?;
+        m.faces_mut().new(&[0, 3, 2])?;
+        m.normal_update();
+        recalc_face_normals(&mut m, &[0, 1])?;
+        assert_eq!(m.faces[0].normal, z * Vec3::Z);
+        assert!(m.faces[1].normal.distance(Vec3::new(-2., 2., z) / 3.) < 1e-6);
+    }
+    Ok(())
+}

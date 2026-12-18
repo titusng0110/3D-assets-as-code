@@ -962,7 +962,8 @@ fn add_tail(mesh: &mut BMesh, lod: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn create(lod: u8) -> Result<Asset> {
+pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
+    let crate::BuildOptions { lod, bake_ao } = options.into();
     if lod > 4 {
         return Err(format!("Woolly mammoth: unsupported LOD {lod}"));
     }
@@ -1026,6 +1027,7 @@ pub fn create(lod: u8) -> Result<Asset> {
         &mut objects,
         0.21,
         DetailArgs {
+            bake_ao,
             samples: 16,
             strength: 0.36,
             ..Default::default()

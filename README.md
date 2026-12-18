@@ -43,6 +43,8 @@ The barrel recipe describes its shape as a series of heights and radii. Change t
 
 Shape and surface work together. The mammoth’s coat gets its outline from large locks of wool. A [repeating texture](pipeline/src/surfaces/mod.rs) draws individual hairs along each lock. The build measures how sheltered each point is to darken the gaps between locks.
 
+For faster previews, run `cargo run --release --locked -- --no-ao barrel`. This skips the ambient occlusion (AO) rays that darken sheltered areas. Edge wear and texture detail stay in place. Omit the flag to restore contact shading.
+
 ## Use a model in Rust
 
 Add `static_assets` as a path dependency pointing to this checkout. Each recipe returns an owned asset in memory. You can generate independent assets on worker threads.
@@ -57,6 +59,8 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 ```
+
+To skip AO for one build, call `barrel::create(static_assets::BuildOptions { lod: 4, bake_ao: false })?`.
 
 Positions are in metres with Z up. Apply each object’s `matrix_world()` for world coordinates. Read the triangle’s corner indices for UVs and shading, and its polygon index for the material slot. Materials refer to finishes by name. The [pipeline](pipeline/src/lib.rs) provides the texture baker if you need the pixels.
 

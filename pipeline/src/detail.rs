@@ -103,6 +103,8 @@ pub fn edge_wear(
 
 #[derive(Clone, Copy)]
 pub struct DetailArgs {
+    /// Skip visibility rays and retain independent edge wear when false.
+    pub bake_ao: bool,
     pub samples: usize,
     pub strength: f32,
     pub bias: f32,
@@ -110,6 +112,7 @@ pub struct DetailArgs {
 impl Default for DetailArgs {
     fn default() -> Self {
         Self {
+            bake_ao: true,
             samples: 12,
             strength: 0.5,
             bias: 0.0001,
@@ -140,6 +143,7 @@ pub fn bake_detail(
     wear: &[(usize, Vec<f32>)],
 ) -> Result<Vec<Vec<f32>>> {
     let DetailArgs {
+        bake_ao,
         samples,
         strength,
         bias,
@@ -165,19 +169,33 @@ pub fn bake_detail(
         }
         wear_by_object[*index] = Some(values);
     }
-    let mut points = Vec::new();
-    let mut normals = Vec::new();
-    let mut triangles = Vec::new();
+    let byte = |value: f32| (255. * value).round_ties_even() as u8;
+    if !bake_ao {
+        // With no wear, omit the optional vertex attribute altogether.
+        for (obj, wear) in objects.iter_mut().zip(wear_by_object) {
+            let detail = &mut obj.data.detail;
+            detail.clear();
+            if let Some(weights) = wear {
+                detail.extend(weights.iter().map(|&w| [255, byte(w), 0, 255]));
+            }
+        }
+        return Ok(objects
+            .iter()
+            .map(|o| vec![1.; o.data.vertices.len()])
+            .collect());
+    }
+    let vertex_count = objects.iter().map(|o| o.data.vertices.len()).sum();
+    let triangle_count = objects.iter().map(|o| o.data.loop_triangles.len()).sum();
+    let mut points = Vec::with_capacity(vertex_count);
+    let mut triangles = Vec::with_capacity(triangle_count);
     for obj in objects.iter() {
         let offset = points.len();
         let transform = obj.matrix_world();
         if !transform.is_finite() || transform.determinant() == 0. {
             return Err("singular or invalid object transform".into());
         }
-        let normal_matrix = Mat3::from_mat4(transform).inverse().transpose();
         for vertex in &obj.data.vertices {
             points.push(transform.transform_point3(vertex.co));
-            normals.push((normal_matrix * vertex.normal).normalize_or_zero());
         }
         triangles.extend(
             obj.data
@@ -187,17 +205,19 @@ pub fn bake_detail(
         );
     }
     let tree = BVHTree::FromPolygons(&points, &triangles, true, 0.)?;
+    drop(triangles);
     let rays = hemisphere(samples);
     let mut accessibility = Vec::with_capacity(objects.len());
     let mut start = 0;
     for (obj, wear) in objects.iter_mut().zip(wear_by_object) {
+        let normal_matrix = Mat3::from_mat4(obj.matrix_world()).inverse().transpose();
         let count = obj.data.vertices.len();
         let mut exposure = Vec::with_capacity(count);
         let detail = &mut obj.data.detail;
         detail.clear();
         detail.reserve(count);
         for i in 0..count {
-            let normal = normals[start + i];
+            let normal = (normal_matrix * obj.data.vertices[i].normal).normalize_or_zero();
             let origin = points[start + i] + normal * bias;
             let frame = Mat3::from_quat(normal.to_track_quat('Z', 'Y'));
             let mut blocked = 0.;
@@ -208,7 +228,6 @@ pub fn bake_detail(
             }
             let access = (1. - blocked / samples as f32).max(0.);
             exposure.push(access);
-            let byte = |value: f32| (255. * value).round_ties_even() as u8;
             detail.push([
                 byte(1. - strength * (1. - access)),
                 byte(wear.map_or(0., |w| w[i])),
@@ -273,6 +292,13 @@ fn exposure_matches_blender_transformed_roof() -> Result<()> {
     }
     assert_eq!(access[1], [1.; 4]);
     assert_eq!(objects[0].data.detail, [[151, 255, 0, 255]; 4]);
+    let skip = DetailArgs {
+        bake_ao: false,
+        ..args
+    };
+    assert_eq!(bake_detail(&mut objects, 1., skip, &weights)?, [[1.; 4]; 2]);
+    assert_eq!(objects[0].data.detail, [[255, 255, 0, 255]; 4]);
+    assert!(objects[1].data.detail.is_empty());
     objects[1].location.x = 5.;
     assert_eq!(bake_detail(&mut objects, 1., args, &weights)?[0], [1.; 4]);
     Ok(())

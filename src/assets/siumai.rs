@@ -692,7 +692,8 @@ const SIU_MAI:[(f32,f32,f32,f32,usize,u64);4]=[
     (0.031,0.0250,0.0223,0.0351,9,391),
 ];
 
-pub fn create(lod: u8) -> Result<Asset> {
+pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
+    let crate::BuildOptions { lod, bake_ao } = options.into();
     let steps = match lod {
         0 => 18,
         2 => 5,
@@ -734,6 +735,7 @@ pub fn create(lod: u8) -> Result<Asset> {
         &mut objects,
         0.011,
         DetailArgs {
+            bake_ao,
             samples: if lod == 0 { 24 } else { 14 },
             strength: 0.54,
             bias: 0.00008,

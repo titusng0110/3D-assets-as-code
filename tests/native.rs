@@ -36,3 +36,46 @@ fn unused_levels_are_rejected() {
         assert!(create(5).is_err());
     }
 }
+
+#[test]
+fn skipping_ao_preserves_geometry_materials_and_wear() {
+    use static_assets::BuildOptions;
+    let full = barrel::create(0).unwrap();
+    let fast = barrel::create(BuildOptions {
+        lod: 0,
+        bake_ao: false,
+    })
+    .unwrap();
+    assert_eq!(full.objects.len(), fast.objects.len());
+    let mut occluded = false;
+    let mut worn = false;
+    for (a, b) in full.objects.iter().zip(&fast.objects) {
+        let (a, b) = (&a.data, &b.data);
+        assert_eq!(a.materials, b.materials);
+        assert!(
+            a.vertices
+                .iter()
+                .map(|v| v.co)
+                .eq(b.vertices.iter().map(|v| v.co))
+        );
+        assert!(
+            a.loop_triangles
+                .iter()
+                .map(|t| t.vertices)
+                .eq(b.loop_triangles.iter().map(|t| t.vertices))
+        );
+        assert_eq!(a.detail.len(), b.detail.len());
+        for (before, after) in a.detail.iter().zip(&b.detail) {
+            occluded |= before[0] < 255;
+            worn |= after[1] > 0;
+            assert_eq!(after, &[255, before[1], 0, 255]);
+        }
+    }
+    assert!(occluded && worn);
+    let mammoth = woolly_mammoth::create(BuildOptions {
+        lod: 4,
+        bake_ao: false,
+    })
+    .unwrap();
+    assert!(mammoth.objects.iter().all(|o| o.data.detail.is_empty()));
+}

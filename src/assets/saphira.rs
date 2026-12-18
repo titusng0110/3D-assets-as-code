@@ -740,7 +740,8 @@ fn add_wing(mesh: &mut BMesh, lod: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn create(lod: u8) -> Result<Asset> {
+pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
+    let crate::BuildOptions { lod, bake_ao } = options.into();
     let indices: &[usize] = match lod {
         0 => &[],
         2 => &[
@@ -780,6 +781,7 @@ pub fn create(lod: u8) -> Result<Asset> {
         &mut objects,
         0.19,
         DetailArgs {
+            bake_ao,
             samples: 12,
             strength: 0.30,
             ..Default::default()
