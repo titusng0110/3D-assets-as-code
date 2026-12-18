@@ -198,3 +198,34 @@ fn topology_only_offset_and_wireframe() -> Result<()> {
     assert!((m.verts[17].co.x + 0.9646447).abs() < 1e-6);
     Ok(())
 }
+
+#[test]
+fn authored_corner_normals_survive_updates() -> Result<()> {
+    let mut mesh = Mesh::default();
+    mesh.from_pydata(&[Vec3::ZERO, Vec3::X, Vec3::Y], &[], &[vec![0, 1, 2]])?;
+    let authored = Vec3::new(0., 0.6, 0.8);
+    mesh.normals_split_custom_set(&[authored, Vec3::ZERO, Vec3::X])?;
+    let expected = [authored, Vec3::Z, Vec3::X];
+    assert_eq!(mesh.corner_normals, expected);
+    mesh.update()?;
+    assert_eq!(mesh.corner_normals, expected);
+    let mut flipped = mesh.copy();
+    flipped.flip_normals()?;
+    assert_eq!(flipped.corner_normals, [authored, Vec3::X, Vec3::NEG_Z]);
+    let mut copy = mesh.copy();
+    copy.normals_split_custom_set_from_vertices(&[Vec3::Y; 3])?;
+    copy.update()?;
+    assert_eq!(copy.corner_normals, [Vec3::Y; 3]);
+    copy.transform(Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2))?;
+    assert!(
+        copy.corner_normals
+            .iter()
+            .all(|n| n.abs_diff_eq(Vec3::NEG_X, 1e-6))
+    );
+    mesh.vertices[2].co = Vec3::Z;
+    mesh.update()?;
+    assert_eq!(mesh.corner_normals, [authored, Vec3::NEG_Y, Vec3::X]);
+    mesh.from_pydata(&[Vec3::ZERO, Vec3::X, Vec3::Y], &[], &[vec![0, 1, 2]])?;
+    assert_eq!(mesh.corner_normals, [Vec3::Z; 3]);
+    Ok(())
+}

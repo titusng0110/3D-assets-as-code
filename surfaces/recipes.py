@@ -158,3 +158,39 @@ def skin(size, *, hide=False):
     crease = np.exp(-120*(noise(9, 32 if hide else 11)-.5)**2)
     h = .47+.29*noise(74, 71)+.17*grit-.35*crease
     return h, .65+.35*h+.11*cloud, .32*h
+
+
+def bamboo(size):
+    _, _, v, noise, cloud, grit = _tile(size)
+    # Long fibres run along U, with a few quiet growth bands across the split cane.
+    fibres = noise(5, 138)
+    bands = .5+.5*np.sin(tau*(19*v + .26*noise(5, 9)))
+    narrow = np.maximum(0, .68-fibres)**2
+    patina = np.clip(1.9*(noise(8, 14)-.61), 0, 1)**1.4
+    height = .44+.29*fibres+.13*bands+.09*grit-.23*narrow
+    return height, .81+.12*fibres+.08*bands+.05*cloud-.18*narrow-.22*patina, .14*height
+
+
+def dumpling_wrapper(size):
+    _, _, _, noise, cloud, grit = _tile(size)
+    ripples = noise(12, 22)
+    dimples = noise(37, 33)
+    damp = np.clip((.55*cloud+.45*noise(7, 15)-.32)/.39, 0, 1)
+    film = damp*damp*(3-2*damp)
+    height = .38+.42*ripples+.12*film+.06*dimples+.015*grit
+    return height, .94+.045*ripples+.035*dimples-.095*film, .055+.19*film
+
+
+def minced_filling(size):
+    _, _, _, noise, cloud, grit = _tile(size)
+    grains = noise(23, 25)
+    creases = np.exp(-86*(grains-.46)**2)
+    height = .24+.34*noise(10, 12)+.32*grains+.09*grit-.16*creases
+    return height, .73+.19*cloud+.13*grains-.08*creases, .10+.22*grains
+
+
+def parchment(size):
+    _, _, _, noise, cloud, grit = _tile(size)
+    fibres = .5*(noise(48, 119)+noise(117, 51))
+    height = .32+.34*fibres+.10*grit
+    return height, .92+.06*cloud+.055*fibres, .075*cloud

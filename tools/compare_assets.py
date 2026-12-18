@@ -125,30 +125,48 @@ def compare(stem, reference, rust, verbose):
     return count_errors, np.max(all_errors, axis=0)
 
 
+def check_coverage(output, references):
+    """Derive the required references from a fresh Rust build, never an old output folder."""
+    suffix = ".materials.zip"
+    generated = {path.name.removesuffix(suffix) for path in output.glob(f"*{suffix}")}
+    if not generated:
+        raise ValueError("Rust produced no asset packages")
+    if missing := generated - references:
+        raise ValueError(f"Missing Python reference recipes: {', '.join(sorted(missing))}")
+    if missing := references - generated:
+        raise ValueError(f"Missing Rust exports: {', '.join(sorted(missing))}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("assets", nargs="*", help="Asset stems. Defaults to every Python recipe.")
+    parser.add_argument("assets", nargs="*", help="Asset stems. Defaults to all registered Rust recipes.")
     parser.add_argument("--verbose", action="store_true", help="Report every material on each object.")
     parser.add_argument("--strict", action="store_true", help="Also require UV and normal parity.")
     args = parser.parse_args()
     recipes = {p.stem: p for p in sorted((ROOT / "assets").glob("*.py"))}
     names = args.assets or list(recipes)
-    if missing := set(names) - recipes.keys():
-        parser.error(f"Unknown assets: {sorted(missing)}")
+    if missing := set(args.assets) - recipes.keys():
+        parser.error(f"Missing Python reference recipes: {', '.join(sorted(missing))}")
     if bpy.app.build_hash != b"6dba84d904e6":
         parser.error(f"Expected Blender 5.3.1 build 6dba84d904e6, got {bpy.app.build_hash!r}")
     with TemporaryDirectory() as tmp:
         # Never compare or replace the user's previous outputs.
+        # No arguments means the whole Rust registry, even if a Python file is missing.
+        subprocess.run(["cargo", "run", "--release", "--locked", "--manifest-path",
+                        str(ROOT / "Cargo.toml"), "--", *args.assets], cwd=tmp, check=True,
+                       stdout=subprocess.DEVNULL)
+        rust = Path(tmp) / "output"
+        try:
+            check_coverage(rust, set(names))
+        except ValueError as error:
+            parser.error(str(error))
         lod.OUTPUT_DIR = Path(tmp) / "reference"
         for name in names:
             with redirect_stdout(io.StringIO()):
                 run_path(str(recipes[name]), run_name="__main__")
-        subprocess.run(["cargo", "run", "--release", "--locked", "--manifest-path",
-                        str(ROOT / "Cargo.toml"), "--", *names], cwd=tmp, check=True,
-                       stdout=subprocess.DEVNULL)
         print("Worst bidirectional errors by level (Blender 5.3.1 vs Rust)")
         print(f"{'Model':30} {'Rust tris':>8}   bounds(m)    point(m)          UV normal(deg)")
-        results = [compare(name, lod.OUTPUT_DIR, Path(tmp) / "output", args.verbose) for name in names]
+        results = [compare(name, lod.OUTPUT_DIR, rust, args.verbose) for name in names]
         count = sum(n for n, _ in results)
         bounds, point, uv, angle = np.max([errors for _, errors in results], axis=0)
         print(f"{count} primitive count differences. Max bounds {bounds:.6g} m, "

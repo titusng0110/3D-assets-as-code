@@ -61,7 +61,10 @@ pub struct Mesh {
     pub loop_triangles: Vec<MeshLoopTriangle>,
     pub materials: Vec<Material>,
     pub uv_layers: Vec<Vec<Vec2>>,
+    /// Resolved shading normals, rebuilt by update().
     pub corner_normals: Vec<Vec3>,
+    /// Empty until authored. Zero entries use the computed corner normal.
+    pub custom_normals: Vec<Vec3>,
     pub detail: Vec<[u8; 4]>,
     pub attributes: BTreeMap<String, Vec<f32>>,
     pub color_attributes: BTreeMap<String, Vec<Vec4>>,
@@ -221,6 +224,7 @@ impl Mesh {
                 .loops
                 .iter()
                 .any(|l| l.vertex_index >= self.vertices.len() || l.edge_index >= self.edges.len())
+            || (!self.custom_normals.is_empty() && self.custom_normals.len() != self.loops.len())
             || self.uv_layers.iter().any(|uv| uv.len() != self.loops.len())
     }
     pub fn validate_material_indices(&mut self) -> bool {
@@ -234,6 +238,16 @@ impl Mesh {
         changed
     }
     pub fn transform(&mut self, matrix: Mat4) -> Result<()> {
+        if !self.custom_normals.is_empty() {
+            let linear = glam::Mat3::from_mat4(matrix);
+            if linear.determinant() == 0. {
+                return Err("cannot transform authored normals with a singular matrix".into());
+            }
+            let normal_matrix = linear.inverse().transpose();
+            for n in &mut self.custom_normals {
+                *n = (normal_matrix * *n).normalize_or_zero();
+            }
+        }
         for v in &mut self.vertices {
             v.co = matrix.transform_point3(v.co)
         }
@@ -248,6 +262,9 @@ impl Mesh {
             let mut prev = ls[0].edge_index;
             for l in ls.iter_mut().rev() {
                 std::mem::swap(&mut l.edge_index, &mut prev)
+            }
+            if !self.custom_normals.is_empty() {
+                self.custom_normals[range.clone()][1..].reverse();
             }
             for uv in &mut self.uv_layers {
                 uv[range.clone()][1..].reverse()
@@ -274,11 +291,14 @@ impl Mesh {
         if normals.len() != self.loops.len() || normals.iter().any(|n| !n.is_finite()) {
             return Err("need one finite normal per corner".into());
         }
-        for (out, n) in self.corner_normals.iter_mut().zip(normals) {
+        self.custom_normals.resize(self.loops.len(), Vec3::ZERO);
+        // A zero input preserves the current normal, including an existing override.
+        for (out, n) in self.custom_normals.iter_mut().zip(normals) {
             if let Some(v) = n.try_normalize() {
                 *out = v
             }
         }
+        self.update_corner_normals();
         Ok(())
     }
     pub fn normals_split_custom_set_from_vertices(&mut self, normals: &[Vec3]) -> Result<()> {
@@ -511,6 +531,11 @@ impl Mesh {
         }
         self.corner_normals = (0..parents.len())
             .map(|i| {
+                if let Some(&n) = self.custom_normals.get(i)
+                    && n != Vec3::ZERO
+                {
+                    return n;
+                }
                 sums[root(&mut parents, i)]
                     .try_normalize()
                     .unwrap_or(self.vertices[self.loops[i].vertex_index].normal)

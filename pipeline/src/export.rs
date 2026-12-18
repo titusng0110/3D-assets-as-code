@@ -572,6 +572,80 @@ fn validate_level(lod: u8, base: &GLBStats, stats: &GLBStats) -> Result<()> {
     Ok(())
 }
 
+/// Save the whole previous family, including obsolete levels. The backup lives
+/// outside staging so even a failure to roll back cannot erase the originals.
+fn publish_family(
+    dir: &Path,
+    staging: &Path,
+    stem: &str,
+    levels: &[u8],
+    package: &str,
+) -> Result<()> {
+    let backup = dir.join(format!(".{stem}.previous"));
+    fs::create_dir(&backup).map_err(|e| format!("Cannot create {}: {e}", backup.display()))?;
+    let mut saved = Vec::new();
+    let mut published = Vec::new();
+    let glb = |lod| format!("{stem}_lod{lod}.glb");
+
+    let mut publish = || -> std::io::Result<()> {
+        for name in (0..=4).map(glb).chain(std::iter::once(package.to_owned())) {
+            let path = dir.join(&name);
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            if !metadata.is_file() {
+                return Err(std::io::Error::other(format!(
+                    "Expected a file at {}",
+                    path.display()
+                )));
+            }
+            fs::rename(path, backup.join(&name))?;
+            saved.push(name);
+        }
+        for name in levels
+            .iter()
+            .copied()
+            .map(glb)
+            .chain(std::iter::once(package.to_owned()))
+        {
+            fs::rename(staging.join(&name), dir.join(&name))?;
+            published.push(name);
+        }
+        Ok(())
+    };
+
+    if let Err(error) = publish() {
+        let mut failures = Vec::new();
+        for name in published.iter().rev() {
+            if let Err(e) = fs::remove_file(dir.join(name)) {
+                failures.push(format!("remove {name}: {e}"));
+            }
+        }
+        for name in saved.iter().rev() {
+            if let Err(e) = fs::rename(backup.join(name), dir.join(name)) {
+                failures.push(format!("restore {name}: {e}"));
+            }
+        }
+        if !failures.is_empty() {
+            return Err(format!(
+                "Publishing {stem} failed: {error}. Rollback incomplete ({}). Check {}",
+                failures.join(", "),
+                backup.display()
+            ));
+        }
+        fs::remove_dir(&backup).map_err(|e| format!("{error}. Backup cleanup failed: {e}"))?;
+        return Err(format!("Publishing {stem} failed: {error}"));
+    }
+    fs::remove_dir_all(&backup).map_err(|e| {
+        format!(
+            "Published {stem}, but could not remove {}: {e}",
+            backup.display()
+        )
+    })
+}
+
 /// Stage and validate an entire family before publishing individual files.
 pub fn export_lods(
     dir: &Path,
@@ -619,17 +693,7 @@ pub fn export_lods(
         }
         let package = format!("{stem}.materials.zip");
         write_package(&staging.join(&package), &parts)?;
-        for name in parts.keys().chain(std::iter::once(&package)) {
-            fs::rename(staging.join(name), dir.join(name)).map_err(|e| e.to_string())?;
-        }
-        for lod in 0..=4 {
-            if !levels.contains(&lod) {
-                let file = dir.join(format!("{stem}_lod{lod}.glb"));
-                if file.is_file() {
-                    fs::remove_file(file).map_err(|e| e.to_string())?
-                }
-            }
-        }
+        publish_family(dir, &staging, stem, levels, &package)?;
         Ok(stats)
     };
     let result = build();
@@ -756,6 +820,54 @@ mod tests {
         assert!(export_lods(&dir, "test", &[0, 0], triangle).is_err());
         export_lods(&dir, "test", &[0], triangle)?;
         assert!(!path.exists());
+        fs::remove_dir_all(dir).unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn blocked_zip_keeps_existing_geometry_and_stale_levels() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("blocked-zip-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        export_lods(&dir, "test", &[0, 4], triangle)?;
+        let first = dir.join("test_lod0.glb");
+        let stale = dir.join("test_lod4.glb");
+        let package = dir.join("test.materials.zip");
+        let before = fs::read(&first).unwrap();
+        fs::remove_file(&package).unwrap();
+        fs::create_dir(&package).unwrap();
+        let result = export_lods(&dir, "test", &[0, 2], |level| {
+            let mut asset = triangle(level)?;
+            asset.objects[0].name = "changed".into();
+            Ok(asset)
+        });
+        let unchanged = fs::read(&first).unwrap() == before;
+        let intact = stale.is_file() && !dir.join("test_lod2.glb").exists() && package.is_dir();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(result.is_err());
+        assert!(unchanged && intact);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_final_rename_restores_previous_family() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("rollback-zip-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let staging = dir.join("stage");
+        fs::create_dir(&staging).unwrap();
+        let package = "test.materials.zip";
+        export_lods(&dir, "test", &[0, 4], triangle)?;
+        let old = ["test_lod0.glb", "test_lod4.glb", package]
+            .map(|name| (name, fs::read(dir.join(name)).unwrap()));
+        fs::write(staging.join("test_lod0.glb"), b"replaced").unwrap();
+        fs::write(staging.join("test_lod2.glb"), b"added").unwrap();
+        // Both GLBs move successfully, then the missing ZIP forces a rename error.
+        assert!(publish_family(&dir, &staging, "test", &[0, 2], package).is_err());
+        assert!(!staging.join("test_lod2.glb").exists());
+        assert!(!dir.join("test_lod2.glb").exists());
+        for (name, bytes) in old {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), bytes);
+        }
+        assert!(!dir.join(".test.previous").exists());
         fs::remove_dir_all(dir).unwrap();
         Ok(())
     }

@@ -19,4 +19,8 @@ FINISHES = {
     "hide": Finish(partial(recipes.skin, hide=True), .43, .005, .70),
     "scales": Finish(recipes.scales, 1.06, .005, .55, 512),
     "membrane": Finish(recipes.membrane, 1.5, .002, .5),
+    "bamboo": Finish(recipes.bamboo, .17, .00022, .76, 512),
+    "dumpling_wrapper": Finish(recipes.dumpling_wrapper, .036, .00023, .68),
+    "minced_filling": Finish(recipes.minced_filling, .030, .00068, .88),
+    "parchment": Finish(recipes.parchment, .070, .00012, .84),
 }
