@@ -34,6 +34,8 @@ fn main() -> blender::Result<()> {
 
 Element handles are local to one mesh. Use `.id` for a stable slot and `.index` for the dense position after `index_update()`. Indexing a sequence uses a handle. Iteration skips removed elements. New elements start with index −1. Mutations affecting multiple sequences borrow the owner through `faces_mut()`, `edges_mut()` or `verts_mut()`. Check `contains(id)` before using a stored handle. Discard handles after clearing the mesh. Loop UV coordinates are indexed by layer, independently at each corner.
 
+Set authored normals through `Mesh::normals_split_custom_set` or `Mesh::normals_split_custom_set_from_vertices`. Read the result from `corner_normals`. Like Blender, the mesh stores two signed 16-bit angle factors per corner in `custom_normals`. The reference frame follows the edges of the smooth faces meeting at that vertex. Scaling, editing positions and reversing winding rebuild the frame, so even corners of the same triangle can respond differently. Expect small rounding differences from the input directions.
+
 ## Compatibility boundaries
 
 This crate targets a fixed subset for procedural static modelling. Concrete recipe needs determine when to add an operation. The oracle compares the supplied assets and selected operator inputs. It does not prove parity for other inputs.
@@ -53,4 +55,4 @@ This crate targets a fixed subset for procedural static modelling. Concrete reci
 
 The reference is [Blender 5.3.1 at 6dba84d904e6](https://github.com/blender/blender/tree/6dba84d904e6). Rust translations include work by the Blender Authors and NaN Holding BV. File headers retain applicable copyright and SPDX notices. See the [GPL text](COPYING). The original MIT notice at the repository root remains in place for the pre-existing code. The combined engine includes GPL-covered code.
 
-Reference areas include Blender’s `source/blender/bmesh/operators`, `blenlib`, and `python/mathutils`. The Rust implementation also uses `glam`, `spade` and `bevy_mikktspace`. See the manifests and workspace lockfile for dependencies and versions.
+Reference areas include Blender’s `source/blender/bmesh/operators`, `blenkernel/intern/mesh_normals.cc`, `blenlib`, and `python/mathutils`. The Rust implementation also uses `glam`, `spade` and `bevy_mikktspace`. See the manifests and workspace lockfile for dependencies and versions.

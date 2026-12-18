@@ -199,6 +199,15 @@ fn topology_only_offset_and_wireframe() -> Result<()> {
     Ok(())
 }
 
+// Observations from Mesh.corner_normals after each operation on Blender 5.3.1.
+// Compare the decoded directions, allowing for the signed 16-bit angle encoding.
+fn assert_directions(actual: &[Vec3], expected: &[Vec3]) {
+    assert_eq!(actual.len(), expected.len());
+    for (i, (&a, &b)) in actual.iter().zip(expected).enumerate() {
+        assert!(a.abs_diff_eq(b, 6e-5), "corner {i}: {a:?} vs {b:?}");
+    }
+}
+
 #[test]
 fn authored_corner_normals_survive_updates() -> Result<()> {
     let mut mesh = Mesh::default();
@@ -206,27 +215,118 @@ fn authored_corner_normals_survive_updates() -> Result<()> {
     let authored = Vec3::new(0., 0.6, 0.8);
     mesh.normals_split_custom_set(&[authored, Vec3::ZERO, Vec3::X])?;
     let expected = [authored, Vec3::Z, Vec3::X];
-    assert_eq!(mesh.corner_normals, expected);
+    assert_directions(&mesh.corner_normals, &expected);
+    let original = mesh.corner_normals.clone();
     mesh.update()?;
-    assert_eq!(mesh.corner_normals, expected);
+    assert_eq!(mesh.corner_normals, original);
     let mut flipped = mesh.copy();
     flipped.flip_normals()?;
-    assert_eq!(flipped.corner_normals, [authored, Vec3::X, Vec3::NEG_Z]);
+    assert_directions(
+        &flipped.corner_normals,
+        &[
+            Vec3::new(0.6, 0., -0.8),
+            Vec3::new(-0.7071338, -0.7070799, 0.),
+            Vec3::NEG_Z,
+        ],
+    );
+    flipped.flip_normals()?;
+    assert_eq!(flipped.corner_normals, original);
     let mut copy = mesh.copy();
     copy.normals_split_custom_set_from_vertices(&[Vec3::Y; 3])?;
     copy.update()?;
-    assert_eq!(copy.corner_normals, [Vec3::Y; 3]);
+    assert_directions(&copy.corner_normals, &[Vec3::Y; 3]);
     copy.transform(Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2))?;
-    assert!(
-        copy.corner_normals
-            .iter()
-            .all(|n| n.abs_diff_eq(Vec3::NEG_X, 1e-6))
-    );
+    assert_directions(&copy.corner_normals, &[Vec3::NEG_X; 3]);
     mesh.vertices[2].co = Vec3::Z;
     mesh.update()?;
-    assert_eq!(mesh.corner_normals, [authored, Vec3::NEG_Y, Vec3::X]);
+    assert_directions(
+        &mesh.corner_normals,
+        &[Vec3::new(0., -0.8, 0.6), Vec3::NEG_Y, Vec3::X],
+    );
     mesh.from_pydata(&[Vec3::ZERO, Vec3::X, Vec3::Y], &[], &[vec![0, 1, 2]])?;
     assert_eq!(mesh.corner_normals, [Vec3::Z; 3]);
+    Ok(())
+}
+
+#[test]
+fn custom_normals_follow_each_corner_after_scale_and_flip() -> Result<()> {
+    let mut mesh = Mesh::default();
+    mesh.from_pydata(&[Vec3::ZERO, Vec3::X, Vec3::Y], &[], &[vec![0, 1, 2]])?;
+    let authored = Vec3::new(0., 0.6, 0.8);
+    mesh.normals_split_custom_set(&[authored; 3])?;
+    mesh.transform(Mat4::from_scale(Vec3::new(1., 2., 1.)))?;
+    assert_directions(
+        &mesh.corner_normals,
+        &[
+            authored,
+            Vec3::new(0.1633901, 0.5773442, 0.7999859),
+            Vec3::new(0.1097029, 0.589905, 0.7999859),
+        ],
+    );
+    let scaled = mesh.corner_normals.clone();
+    mesh.flip_normals()?;
+    assert_directions(
+        &mesh.corner_normals,
+        &[
+            Vec3::new(0.6, 0., -0.8),
+            Vec3::new(-0.3619348, 0.4785665, -0.7999859),
+            Vec3::new(-0.4433221, -0.4043367, -0.7999859),
+        ],
+    );
+    mesh.flip_normals()?;
+    assert_eq!(mesh.corner_normals, scaled);
+    Ok(())
+}
+
+#[test]
+fn custom_normals_use_the_whole_smooth_fan_until_split() -> Result<()> {
+    let mut mesh = Mesh::default();
+    mesh.from_pydata(
+        &[Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z],
+        &[],
+        &[vec![0, 1, 2], vec![0, 3, 1]],
+    )?;
+    mesh.set_sharp_from_angle(std::f32::consts::PI)?;
+    let authored = Vec3::new(0., 0.6, 0.8);
+    mesh.normals_split_custom_set(&[authored; 6])?;
+    let mut split = mesh.copy();
+    mesh.transform(Mat4::from_scale(Vec3::new(1., 2., 1.)))?;
+    let shared = Vec3::new(-0.0205374, 0.462583, 0.8863381);
+    assert_directions(
+        &mesh.corner_normals,
+        &[
+            authored,
+            shared,
+            Vec3::new(0.1097029, 0.589905, 0.7999859),
+            authored,
+            authored,
+            shared,
+        ],
+    );
+    mesh.flip_normals()?;
+    let a = Vec3::new(0., -0.4808913, -0.8767802);
+    let b = Vec3::new(0.0763971, -0.3908765, -0.9172671);
+    assert_directions(
+        &mesh.corner_normals,
+        &[
+            a,
+            Vec3::new(-0.3619348, 0.4785665, -0.7999859),
+            b,
+            a,
+            b,
+            Vec3::new(-0.5657066, -0.5999804, 0.565685),
+        ],
+    );
+    let directions = [authored, authored, authored, Vec3::X, Vec3::X, Vec3::X];
+    split.normals_split_custom_set(&directions)?;
+    split.update()?;
+    assert_directions(&split.corner_normals, &directions);
+    assert!(
+        split
+            .edges
+            .iter()
+            .any(|e| e.use_edge_sharp && e.vertices.contains(&0) && e.vertices.contains(&1))
+    );
     Ok(())
 }
 
@@ -274,5 +374,33 @@ fn recalc_folded_patch_finds_outward_side_without_a_closed_volume() -> Result<()
         assert_eq!(m.faces[0].normal, z * Vec3::Z);
         assert!(m.faces[1].normal.distance(Vec3::new(-2., 2., z) / 3.) < 1e-6);
     }
+    Ok(())
+}
+
+#[test]
+fn custom_normals_use_first_loop_as_reference_on_closed_fans() -> Result<()> {
+    let mut mesh = Mesh::default();
+    mesh.from_pydata(
+        &[0.7 * Vec3::Z, Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y],
+        &[],
+        &[vec![0, 1, 2], vec![0, 2, 3], vec![0, 3, 4], vec![0, 4, 1]],
+    )?;
+    mesh.set_sharp_from_angle(std::f32::consts::PI)?;
+    mesh.normals_split_custom_set_from_vertices(&[Vec3::new(0., 0.6, 0.8); 5])?;
+    let apex = |m: &Mesh| [0, 3, 6, 9].map(|i| m.corner_normals[i]);
+    assert_directions(
+        &apex(&mesh),
+        &[Vec3::new(-0.0000288, 0.6000218, 0.7999836); 4],
+    );
+    mesh.transform(Mat4::from_scale(Vec3::new(1., 2., 1.)))?;
+    assert_directions(
+        &apex(&mesh),
+        &[Vec3::new(-0.0000272, 0.5672104, 0.8235729); 4],
+    );
+    mesh.flip_normals()?;
+    assert_directions(
+        &apex(&mesh),
+        &[Vec3::new(0.3180099, -0.0000153, -0.9480874); 4],
+    );
     Ok(())
 }

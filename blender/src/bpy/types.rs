@@ -63,8 +63,8 @@ pub struct Mesh {
     pub uv_layers: Vec<Vec<Vec2>>,
     /// Resolved shading normals, rebuilt by update().
     pub corner_normals: Vec<Vec3>,
-    /// Empty until authored. Zero entries use the computed corner normal.
-    pub custom_normals: Vec<Vec3>,
+    /// Signed angle factors per loop. Empty until authored. Read directions from corner_normals.
+    pub custom_normals: Vec<[i16; 2]>,
     pub detail: Vec<[u8; 4]>,
     pub attributes: BTreeMap<String, Vec<f32>>,
     pub color_attributes: BTreeMap<String, Vec<Vec4>>,
@@ -238,16 +238,7 @@ impl Mesh {
         changed
     }
     pub fn transform(&mut self, matrix: Mat4) -> Result<()> {
-        if !self.custom_normals.is_empty() {
-            let linear = glam::Mat3::from_mat4(matrix);
-            if linear.determinant() == 0. {
-                return Err("cannot transform authored normals with a singular matrix".into());
-            }
-            let normal_matrix = linear.inverse().transpose();
-            for n in &mut self.custom_normals {
-                *n = (normal_matrix * *n).normalize_or_zero();
-            }
-        }
+        // Authored angles stay in the corner frame, rebuilt from the new positions.
         for v in &mut self.vertices {
             v.co = matrix.transform_point3(v.co)
         }
@@ -291,27 +282,15 @@ impl Mesh {
         if normals.len() != self.loops.len() || normals.iter().any(|n| !n.is_finite()) {
             return Err("need one finite normal per corner".into());
         }
-        self.custom_normals.resize(self.loops.len(), Vec3::ZERO);
-        // A zero input preserves the current normal, including an existing override.
-        for (out, n) in self.custom_normals.iter_mut().zip(normals) {
-            if let Some(v) = n.try_normalize() {
-                *out = v
-            }
-        }
-        self.update_corner_normals();
+        self.set_custom_normals(normals, false);
         Ok(())
     }
     pub fn normals_split_custom_set_from_vertices(&mut self, normals: &[Vec3]) -> Result<()> {
-        if normals.len() != self.vertices.len() {
-            return Err("need one normal per vertex".into());
+        if normals.len() != self.vertices.len() || normals.iter().any(|n| !n.is_finite()) {
+            return Err("need one finite normal per vertex".into());
         }
-        self.normals_split_custom_set(
-            &self
-                .loops
-                .iter()
-                .map(|l| normals[l.vertex_index])
-                .collect::<Vec<_>>(),
-        )
+        self.set_custom_normals(normals, true);
+        Ok(())
     }
 }
 impl bevy_mikktspace::Geometry for Mesh {
@@ -487,6 +466,10 @@ impl Mesh {
     // Each fan is a set of smooth corners at one vertex. Joining at edges
     // rather than vertices keeps sharp creases and disconnected fans separate.
     fn update_corner_normals(&mut self) {
+        if !self.custom_normals.is_empty() {
+            self.corner_normals = self.resolve_custom_normals();
+            return;
+        }
         fn root(parent: &mut [usize], mut i: usize) -> usize {
             while parent[i] != i {
                 parent[i] = parent[parent[i]];
@@ -531,11 +514,6 @@ impl Mesh {
         }
         self.corner_normals = (0..parents.len())
             .map(|i| {
-                if let Some(&n) = self.custom_normals.get(i)
-                    && n != Vec3::ZERO
-                {
-                    return n;
-                }
                 sums[root(&mut parents, i)]
                     .try_normalize()
                     .unwrap_or(self.vertices[self.loops[i].vertex_index].normal)
