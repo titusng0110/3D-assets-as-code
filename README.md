@@ -2,9 +2,9 @@
 
 Build static 3D models for games, simulations and renders. Each model is a Rust recipe you can edit yourself or change by describing what you see to a coding agent. Use the mesh directly in memory or export it to explore in your browser.
 
-![A shaggy mammoth with curved ivory tusks facing an oak barrel with worn iron hoops](docs/images/mammoth-and-barrel.jpg)
+![A shaggy woolly mammoth with sweeping tusks, a teal bicycle, siu mai in a bamboo steamer, and an oak barrel with worn iron hoops](docs/images/asset-showcase.jpg)
 
-*Blender reference render of the [mammoth](src/assets/woolly_mammoth.rs) and [barrel](src/assets/barrel.rs) at their highest detail. The barrel is enlarged to show the grain and wear on the hoops.*
+*Studio render of the [woolly mammoth](src/assets/woolly_mammoth.rs), [bicycle](src/assets/bicycle.rs), [siu mai](src/assets/siumai.rs) and [barrel](src/assets/barrel.rs), built in Rust at their highest detail. For display, the mammoth is shown at 31% of its original size and the siu mai and steamer are enlarged 5.5×.*
 
 ## Try the barrel
 
@@ -22,9 +22,9 @@ Open [index.html](index.html) from your local copy in a browser. Select these th
 
 Drag to rotate and scroll to zoom. Switch between the two levels of detail (LODs) while watching the highlights on the iron rims. Now zoom out and see how much of the shape you can still recognize with a quarter of the triangles. The viewer loads its libraries online and reads the model files locally.
 
-![The barrel from four matching angles. LOD0 has bevelled iron rims and 2,176 triangles. LOD4 has simpler rims and 544 triangles.](docs/images/barrel-lods.png)
+![The barrel from four matching angles. LOD0 has bevelled iron rims and 2,176 triangles. LOD4 has simpler rims and 544 triangles.](docs/images/barrel-lods.jpg)
 
-*The same Rust exports at LOD0 (top) and LOD4 (bottom), rendered in Blender. Lower LOD numbers give more detail for close views.*
+*The same Rust exports at LOD0 (top) and LOD4 (bottom), rendered with [preview.js](preview.js). Lower LOD numbers give more detail for close views.*
 
 ## Start with what you can see
 
@@ -54,6 +54,7 @@ Run `cargo run --release --locked` to build the full collection. You can also pa
 | Recipe name for Cargo | What to look for | LODs |
 | --- | --- | --- |
 | [barrel](src/assets/barrel.rs) | Cracked staves and worn iron rims | 0, 4 |
+| [bicycle](src/assets/bicycle.rs) | Diamond frame, spoked gum-wall tires and single-speed chain drive | 0, 2, 3 |
 | [hunters_hut](src/assets/hunters_hut.rs) | Timber joints and layered thatch | 0, 2, 3, 4 |
 | [woolly_mammoth](src/assets/woolly_mammoth.rs) | Overlapping locks, wrinkled hide and curved tusks | 0, 1, 2, 3, 4 |
 | [jedi_knight](src/assets/jedi_knight.rs) | Woven robes, stitched trim and a brass buckle | 0, 3, 4 |

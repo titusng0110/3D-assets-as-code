@@ -1,5 +1,7 @@
 //! Exercise the public runtime path without starting Blender or touching a file.
-use static_assets::assets::{barrel, hunters_hut, jedi_knight, saphira, siumai, woolly_mammoth};
+use static_assets::assets::{
+    barrel, bicycle, hunters_hut, jedi_knight, saphira, siumai, woolly_mammoth,
+};
 
 #[test]
 fn parallel_builds_are_independent() {
@@ -27,6 +29,7 @@ fn parallel_builds_are_independent() {
 fn unused_levels_are_rejected() {
     for create in [
         barrel::create,
+        bicycle::create,
         hunters_hut::create,
         jedi_knight::create,
         saphira::create,

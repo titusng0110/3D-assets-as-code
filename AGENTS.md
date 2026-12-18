@@ -30,7 +30,7 @@ For quick iterations, skip AO and capture just LOD0 at 256 pixels per view.
 cargo run --release --locked -- --no-ao barrel && node preview.js barrel --levels 0 --size 256
 ```
 
-The script reads existing GLBs and their matching ZIP. `--levels 0 4` selects two rows when both exist. Omitting the flag captures all exported levels. A successful preview replaces the JPEG. Check both commands succeeded before trusting it.
+The script reads existing GLBs and their matching ZIP. `--levels 0 4` selects two rows when both exist. Omitting the flag captures all exported levels. Each view defaults to 640 × 640 pixels; use `--size` to override. A successful preview replaces the JPEG. Check both commands succeeded before trusting it.
 
 For manual inspection, open [index.html](index.html) and select one asset’s GLBs and matching ZIP together. The browser viewer loads its libraries online. The preview script uses local copies.
 
@@ -265,13 +265,13 @@ git diff --check
 ```
 
 - Run `cargo test -p blender` or `cargo test -p pipeline` for isolated checks. Test winding before normal correction, adjacency and ID validity after topology changes, UV seams and world-space pivot invariants. Check [native builds](tests/native.rs), material bindings, masks, budget failures and publication rollback where relevant.
-- For model changes, compare the exported levels with the recipe’s Rust regression tests and the saved baseline. The six current recipes produce 21 GLBs and six ZIPs. Explain any changes to counts, bounds, materials or pivots before updating expectations.
+- For model changes, compare the exported levels with the recipe’s Rust regression tests and the saved baseline. The seven current recipes produce 24 GLBs and seven ZIPs. Explain any changes to counts, bounds, materials or pivots before updating expectations.
 - For Blender fixes, compare with Blender 5.3.1 build `6dba84d904e6`. Record inputs and expected behaviour in a Cargo-only regression test. Cover invalid inputs, returned elements, ordering, winding, topology, normals and UV interpolation as applicable.
 
 ### README images
 
-- For [the barrel comparison](docs/images/barrel-lods.png), use the default Rust build with AO enabled. Match the four views across LOD0 and LOD4. Check the triangle labels against the CLI output.
-- For [the mammoth and barrel](docs/images/mammoth-and-barrel.jpg), use both LOD0 meshes with their matching material packages. Keep display scaling, lights and ground local to the presentation. Preserve source dimensions, review at README width and disclose the enlarged barrel in the caption.
+- For [the barrel comparison](docs/images/barrel-lods.jpg), use the default Rust build with AO enabled, run `node preview.js barrel` and copy `output/barrel.preview.jpg` to `docs/images/barrel-lods.jpg`. Check the matching four views and triangle labels against the CLI output.
+- For [the asset showcase](docs/images/asset-showcase.jpg), use the mammoth, bicycle, siu mai and barrel LOD0 meshes with their matching material packages. Keep display scaling, angles, lights and ground local to the presentation. Preserve source dimensions, review at README width and disclose the display-only scaling in the caption (mammoth at 31%, siu mai and steamer at 5.5×).
 
 ## Troubleshooting
 

@@ -10,6 +10,7 @@ type Recipe = (
 );
 const ASSETS: &[Recipe] = &[
     ("barrel", &[0, 4], barrel::create),
+    ("bicycle", &[0, 2, 3], bicycle::create),
     ("hunters_hut", &[0, 2, 3, 4], hunters_hut::create),
     ("jedi_knight", &[0, 3, 4], jedi_knight::create),
     ("saphira", &[0, 2, 3, 4], saphira::create),

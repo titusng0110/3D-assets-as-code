@@ -6,13 +6,13 @@ const { unzipSync } = require('fflate');
 const { chromium } = require('playwright-core');
 const { devDependencies } = require('./package.json');
 
-const usage = 'node preview.js <asset> [--levels 0 4] [--size 320]';
+const usage = 'node preview.js <asset> [--levels 0 4] [--size 640]';
 const output = path.join(__dirname, 'output');
 const views = [['Three-quarter', 34, 67], ['Front', 0, 90], ['Side', 90, 90], ['Back', 180, 90]];
 
 function inputs(stem, args) {
   if (!/^[a-zA-Z0-9_-]+$/.test(stem || '') || stem.startsWith('-')) throw Error(usage);
-  let size = 320;
+  let size = 640;
   const levels = new Set();
   while (args.length) {
     const flag = args.shift();
