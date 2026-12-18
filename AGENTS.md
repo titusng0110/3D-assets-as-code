@@ -2,13 +2,22 @@
 
 Use Rust for static asset generation. Work from the repository root. Read the user’s request and `git status --short` before editing. Preserve local changes. Treat the Python code as a Blender 5.3.1 reference oracle. The native runtime must work without a Python interpreter, Blender, a graphics context or intermediate files.
 
+[Workflow](#workflow) · [Recipe template](#runnable-template) · [LODs](#lod-policy) · [Helpers](#choose-a-helper) · [Materials](#materials-and-uvs) · [Detail](#surface-detail) · [Package](#material-package-v1) · [Export](#build-pipeline) · [Verification](#verification) · [Troubleshooting](#troubleshooting)
+
 ## Workflow
 
-1. Identify the intended change and what should stay fixed. Inspect the Rust recipe, its supported LODs, materials, pivots and tests. Capture the existing result for visual revisions.
-2. Decide whether the request affects the silhouette, reusable texture, local wear or material factors. Keep an individual model’s dimensions, proportions, art direction and seeds inside its recipe. Check all callers before changing a shared finish.
-3. Edit source and regenerate. Work from large forms to details. Keep geometry in metres, right handed and Z up. Maintain winding, per-corner UVs and consistent contact heights across levels. Use seeded randomness and deterministic traversal order.
-4. Run the native checks and inspect the actual exports. Compare the same views across levels. Fix the source and rebuild if the result shows broken surfaces, clipping, seams, unexpected darkening, texture drift or loss of silhouette.
-5. Report changes, levels, triangle counts, tests and unverified behavior. Keep build outputs, compiler caches and local preview files out of Git. Keep [README.md](README.md) focused on people trying the project.
+1. **Inspect the starting point.** Read the recipe, relevant helpers and tests, including local edits. Note the dimensions, pose, contact points, pivots, root names, palette and supported levels. For a revision, save a baseline outside `output/` before rebuilding. Each preview replaces the previous sheet.
+2. **Turn the feedback into a specific edit.** Identify what must stay fixed. For “less glossy”, increase roughness. For “deeper blue”, adjust the model’s palette. For “shaggier”, compare the outline and the fine strands. Longer locks change geometry, finer strands change a finish. Check every user of a shared finish before changing it.
+3. **Build from large forms to details.** Model the silhouette, gaps, overlaps and contact surfaces. Fit details to the actual sections. Assign every face a material slot. Finish topology before final UVs and wear, then position every object before occlusion. Apply the edit consistently across levels. Preserve LOD0 when adding only a distant level.
+4. **Build and inspect.** Check the exit status before trusting files in `output/`. Compare matching views, correct the source and repeat. Never patch a GLB, ZIP or preview by hand.
+5. **Verify and report.** Give the changed models, levels, triangle counts, package, tests, views inspected and any unverified details. Keep build products, caches and local previews out of Git. Keep [README.md](README.md) focused on what people can build and how to try it.
+
+For a barrel revision, run the first command to build the exports. The optional second command uses Blender to render those same files into `output/barrel.preview.png`. See [visual review](#visual-review) for requirements and alternatives.
+
+```sh
+cargo run --release --locked -- barrel
+uv run python preview.py barrel
+```
 
 ## Scope of the Blender API
 
@@ -28,21 +37,160 @@ Preserve the names, mathematical conventions, fields, defaults and error behavio
 
 ## Recipe contract
 
-Each model lives in `src/assets/<name>.rs` and exposes one public `create(options: impl Into<crate::BuildOptions>)` function returning `blender::Result<Asset>`. Keep private helpers in that file. Use `pipeline::prelude::*`. Register the module in [src/assets/mod.rs](src/assets/mod.rs), then add the builder and supported levels to [src/main.rs](src/main.rs). Use the [barrel](src/assets/barrel.rs) as the short example. For a minimal mesh, see the tested example in [pipeline/src/lib.rs](pipeline/src/lib.rs).
+Keep one file per model in [src/assets/](src/assets/), with one public `create(options: impl Into<crate::BuildOptions>) -> Result<Asset>` function and private helpers. Import `pipeline::prelude::*` for the recipe types and helpers. Return owned objects directly. Keep proportions, pose, resolution, colour choices and seeds in the recipe. Use stable construction order and local seeded generators. Avoid file I/O, shell commands, clocks, global state and serialization in `create`. A sweep can serve horns and beams. The placement of a dragon’s horns belongs in its recipe.
 
-- Return owned objects directly. Do not export, invoke a shell or read from disk inside a recipe. Reject unsupported levels. Use the finest supported level for LOD0 and reduce mesh complexity where a distant viewer cannot see the difference.
-- Keep root names, ordering, pivot locations, transforms and scale consistent. Check budgets across all mesh objects together. The LOD0–4 triangle ceilings are 100,000, 33,000, 10,000, 3,300 and 1,000. Check [export validation](pipeline/src/export.rs) for bounds and layout requirements.
-- Use [geometry helpers](pipeline/src/geometry.rs) for rings, sweeps, solids and lofts and [transforms](pipeline/src/transforms.rs) for frames, reflection and pivots. Prefer one-segment `bevel_edges` on selected manufactured edges. Finish topology before UV edits and mask calculations. Prefer direct BMesh access for unusual topology.
-- Use stable element IDs to index BMesh tables. Iterate live elements with `.iter()`. Use `.id` for links and `index_update()` for dense Blender indices. Reacquire affected elements after destructive operations. Call `normal_update()` after editing positions. `calc_loop_triangles()` preserves polygons. `ops::triangulate` changes topology.
-- Pass a valid face slot for every surface. Use [pbr_material](pipeline/src/materials.rs) with sRGB hex colours and `MaterialArgs`. Metallic, opacity and roughness are in [0, 1]. Use `surface: None` for a uniform material. Leave the steel rim, cloth, wood and other surface choices in the recipe. Use `mesh_object` to convert a BMesh to owned mesh buffers and assign the palette.
-- Define named finishes in [pipeline/src/surfaces/](pipeline/src/surfaces/mod.rs). Keep [baking](pipeline/src/baking.rs) generic. A finish supplies a deterministic periodic field of relief, tint and gloss, with tile and relief scales in metres. Store UVs per corner. Check orientation and seams, especially along locks, cloth strips and grain. Avoid unique atlases and baked directional lighting.
-- See [detail](pipeline/src/detail.rs) for `edge_wear(mesh, edges, distance, WearArgs)` and `bake_detail(objects, distance, DetailArgs, wear)`. Select exposed convex edges only. Set a wear colour on receiving materials. Keep variation seeded. Use short-range occlusion after positioning nearby parts. Pass wear as pairs of object index and weights in live vertex order. Avoid wear on organic facets and coarse levels. Check the combined effect of texture cavities and contact shading.
-- Unpack `let crate::BuildOptions { lod, bake_ao } = options.into();` and forward `bake_ao` in every `DetailArgs`. A bare LOD enables geometry AO. Use `cargo run --release --locked -- --no-ao barrel` for fast iteration. This skips the visibility tree and rays. It preserves wear and texture cavities, sets accessibility to 1 and omits the mask on objects without a wear input. Check the default shaded build before final review.
-- The optional GLB attribute `_DETAIL` is normalized unsigned-byte VEC4. R stores strength-adjusted accessibility (1 exposed), G wear, B zero and A one. The viewer mixes the linear base colour toward `wearColor` and multiplies by accessibility. Engines may ignore both masks. Keep all colours, maps and material assignments in the ZIP.
+| Example | Pattern to reuse | LODs |
+| --- | --- | --- |
+| [Barrel](src/assets/barrel.rs) | Profile fitting, per-face slots, selected bevels, vertical grain and rim wear | 0, 4 |
+| [Hunter’s hut](src/assets/hunters_hut.rs) | Seeded variation, multiple roots, simplified timber and thatch | 0, 2, 3, 4 |
+| [Woolly mammoth](src/assets/woolly_mammoth.rs) | Fitting locks to faceted sections, curved sweeps and group transforms | 0, 1, 2, 3, 4 |
+| [Jedi knight](src/assets/jedi_knight.rs) | Clothing lofts, fitted panels, emission and a separate grip pivot | 0, 3, 4 |
+| [Saphira](src/assets/saphira.rs) | Scale texture, raised details and translucent wings | 0, 2, 3, 4 |
+| [Siu mai](src/assets/siumai.rs) | Pleated wrappers, seeded variations and fitting toppings to the filling with a BVH | 0, 2, 3 |
+
+## Runnable template
+
+To try the template, save this example as `src/assets/beacon.rs`. The rim of the tapered steel post locates the amber lens. Changing the height moves both together. The recipe returns a native `Asset`, so callers can use it without writing files.
+
+```rust
+use pipeline::prelude::*;
+
+pub fn create(options: impl Into<crate::BuildOptions>) -> Result<Asset> {
+    let crate::BuildOptions { lod, bake_ao } = options.into();
+    let (sides, subdivisions) = match lod {
+        0 => (24, 3),
+        4 => (8, 2),
+        _ => return Err(format!("Unsupported beacon LOD {lod}")),
+    };
+    let steel = pbr_material("Steel", "#576878", MaterialArgs {
+        metallic: 0.75, roughness: 0.4, surface: Some("iron"),
+        ..Default::default()
+    })?;
+    let lens = pbr_material("Amber", "FF9138", MaterialArgs {
+        emission_strength: 2.0, ..Default::default()
+    })?;
+
+    let mut bm = bmesh::new();
+    let rings = add_cylinder(
+        &mut bm, Vec3::ZERO, Vec3::Z * 0.8, 0.18, 0,
+        Some(0.12), sides, None, None, 0.0, true,
+    )?;
+    let rim = &rings[1];
+    let top = rim.iter().map(|&v| bm.verts[v].co).sum::<Vec3>() / rim.len() as f32;
+    add_ellipsoid(
+        &mut bm, top, Vec3::new(0.10, 0.10, 0.15), 1,
+        Vec3::Z, Vec3::Y, subdivisions, true,
+    )?;
+    bm.loops.layers.uv.verify();
+    let mut objects = vec![mesh_object("Beacon", &mut bm, &[steel, lens], None, false)?];
+    let args = DetailArgs { bake_ao, strength: 0.3, ..Default::default() };
+    bake_detail(&mut objects, 0.04, args, &[])?;
+    Ok(Asset { objects })
+}
+```
+
+Add `pub mod beacon;` in [src/assets/mod.rs](src/assets/mod.rs) and `("beacon", &[0, 4], beacon::create),` inside `ASSETS` in [src/main.rs](src/main.rs). Run `cargo run --release --locked -- beacon`. Expect `output/beacon_lod0.glb` (412 triangles), `output/beacon_lod4.glb` (108) and `output/beacon.materials.zip`. Run `uv run python preview.py beacon` to compare both rows. The registry key sets the file prefix. The object name sets the scene root.
+
+A bare LOD such as `beacon::create(4)?` enables geometry AO. Forward `bake_ao` to each `DetailArgs` so callers can skip it per build. For a smaller example, see the [tested box](pipeline/src/lib.rs).
+
+## LOD policy
+
+Use the least geometry that preserves the silhouette at the intended screen size. Each ceiling covers **all objects combined**. Always include 0. Choose unique, strictly increasing indices from 0 through 4 and reject unsupported levels. Use `&[0]` for a single level. Skip redundant levels without renumbering them.
+
+| Level | LOD0 | LOD1 | LOD2 | LOD3 | LOD4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Triangle ceiling | 100,000 | 33,000 | 10,000 | 3,300 | 1,000 |
+
+- Reduce sections, side counts, subdivisions and repeated small parts in the recipe. Replace fine clusters with larger masses. Keep landmarks, extremities and contact points. Prefer deliberate simplification over general decimation.
+- Use metres, radians and right-handed Z-up coordinates. Place grounded props at Z = 0 with the origin at the footprint centre. Use functional pivots for tools. Keep root names, order, transforms and pivots stable across levels.
+- The exporter converts `(x, y, z)` to glTF `(x, z, -y)`. On each world axis, both minimum and maximum must stay within `max(0.005 m, 0.03 × LOD0 span on that axis)` of LOD0. Check the narrowest axis as well as overall height.
+
+## Choose a helper
+
+[Geometry helpers](pipeline/src/geometry.rs) append to a caller-owned `&mut BMesh`. They return local IDs inside `Result` and leave separate pieces unwelded. A `Ring` is a `Vec<usize>` of vertex IDs. Supply finite coordinates, nonzero axes and hints, positive dimensions and at least three sides. Pass slot indices in palette order. `None` for an optional cap slot inherits the wall material.
+
+| What you know | Helper and result | Check |
+| --- | --- | --- |
+| Centre and full XYZ dimensions | `add_box` returns eight vertices, lower four first | Rotate about the centre using a `Mat3` |
+| Two end centres and a rectangular section | `add_beam` returns two four-corner rings | Local Z follows the beam, width spans X and depth spans Y |
+| Two end centres and a radius | `add_cylinder` returns two rings | Pass `Some(end_radius)` for a frustum |
+| A curved path with a radius at each station | `add_tube` returns one ring per centre | Avoid duplicate centres, reversals and self-intersections at tight bends |
+| Centre and three semi-axes | `add_ellipsoid` returns icosphere vertices | Subdivisions start at 1. Each extra step quadruples triangles |
+| A simple outline and a thickness vector | `add_panel` returns front and back rings | Use a nearly planar loop without a repeated endpoint. Offset across the plane |
+| Horizontal ellipses | `add_loft` returns rings in station order | Supply `[z, cx, cy, rx, ry]` in monotone height order. Equal heights can form steps |
+| A radial profile | `add_lathe` revolves `(height, radius)` pairs about an axis | Only endpoint radii may be zero. Each pole returns a single vertex |
+| A circular tube | `add_torus` returns minor rings | Major radius reaches the centreline and exceeds the minor radius. Cost is `2 × major_segments × minor_segments` triangles |
+| Custom sections or wall colours | `add_ring`, `bridge_rings` and `close_loft` | Match seams and winding before bridging |
+
+### Rings and fitted details
+
+`add_ring` samples angles from +X toward +Y at a fixed Z. Supply disjoint rings of equal length, counterclockwise when looking from the destination back toward the start. `bridge_rings` returns one quad per edge, including the closing edge. `close_loft` builds the walls and both flat caps. Use one approach per span to avoid duplicate faces.
+
+For one contrasting stripe and a matching top, use two palette slots. Each returned wall row connects adjacent sections.
+
+```rust
+let mut bm = bmesh::new();
+let angles = (0..8).map(|i| std::f32::consts::TAU * i as f32 / 8.0).collect::<Vec<_>>();
+let rings = [
+    add_ring(&mut bm, &angles, &[0.30; 8], 0.0)?,
+    add_ring(&mut bm, &angles, &[0.20; 8], 0.5)?,
+];
+let (_, rows, cap) = close_loft(&mut bm, &rings, 0, None, None, true)?;
+bm.faces[rows[0][0]].material_index = 1;
+bm.faces[cap].material_index = 1;
+```
+
+- `sample_profile(&stations, at)?` linearly interpolates all columns after the first. Use strictly increasing coordinates and sample within the endpoints. For `[height, radius]` rows, take `sample_profile(&stations, z)?[0]`.
+- `polygon_direction(heading, sides)?` returns `(x, y)` interpolated between adjacent vertices of a unit polygon. Preserve its shorter length between corners so a fitted detail sits on the flat panel. Account for the section’s phase.
+- Use direct BMesh operations for unusual topology. Iterate live elements with `.iter()`. Index by `.id` and use `index_update()` for dense Blender indices. Reacquire affected IDs after destructive edits. Call `normal_update()` after moving vertices. `calc_loop_triangles()` preserves polygons. `ops::triangulate` changes topology.
+
+### Transforms and pivots
+
+Use the [transform helpers](pipeline/src/transforms.rs) to build pieces in convenient local coordinates.
+
+- `align_axis(direction, up_hint)?` returns a right-handed `Mat3`. Local +Z follows the direction and +Y follows the projected hint. For identity pass `Vec3::Z, Vec3::Y`. `local_frame(origin, forward, up_hint)?` adds translation. Use `transform_point3` for positions and `transform_vector3` for directions.
+- `transform_vertices(&mut bm, &ids, matrix)?` moves each vertex once and returns unique IDs in first-seen order. Shared vertices move every incident face.
+- `mirror_geometry(&mut bm, &[], &[], &faces, 'X', 0.0, true)?` duplicates a solid across X = 0, corrects winding and returns vertex, edge and face IDs. Pass faces for a solid. Passing only vertices copies only points. In-place reflection requires all incident geometry. The seam stays unwelded.
+- `set_pivot(&mut obj, pivot)?` moves the origin to a world point while preserving world geometry. Use an invertible transform. Check the grip or ground contact in every level.
+
+## Materials and UVs
+
+Use [`pbr_material(name, color, args)`](pipeline/src/materials.rs) with six-digit sRGB hex strings, optionally prefixed by `#`. It returns a linear-colour material. `MaterialArgs::default()` gives metallic 0, roughness 0.7, opacity 1, single-sided rendering and no emission, wear colour or texture. Keep metallic, roughness and opacity in [0, 1]. Nonnegative `emission_strength` uses the base colour unless `emission_color` is set. Inspect overlapping translucent faces. Reserve `double_sided` for genuinely two-sided surfaces.
+
+`mesh_object(name, &mut bm, &palette, pivot, recalculate_normals)?` copies the finished mesh into an owned object, applies an optional world pivot, prepares UVs and calculates tangents. Check winding before requesting the optional recalculation pass. For authored split normals, use the [Mesh setters](blender/README.md#public-api) and recalculate tangents after edits.
+
+- For uniform surfaces use `surface: None`. Use `Some("oak")`, `Some("wool")` or another [registered finish](pipeline/src/surfaces/mod.rs) for fine variation. Different palette colours can share one finish.
+- **UV0 has two defaults.** With no layer, `mesh_object` gives each face a unit tile. Call `let uv = bm.loops.layers.uv.verify();` to create a blank layer. All-zero faces in that layer get box projection in local metres. If you write any nonzero corner, fill the whole face using `bm.loops[id][uv].uv`. Follow the barrel grain, robe lapel or direction of each fur lock. Keep physical scale consistent across LODs.
+- Add a finish in `pipeline/src/surfaces/`. Register a stable name in `finish` with a `fn(usize) -> Field`, tile and relief metres, normal strength and tile size. Return `size × size` row-major `[height, sRGB tint, gloss]` samples in [0, 1]. Test seams along both axes.
+- Keep [baking](pipeline/src/baking.rs) generic. `periodic_noise(&mut draw, columns, rows)` returns a tileable sampler. `bake(name, finish)?` returns metadata and PNG bytes. The package writer bakes each used finish once per family. Keep directional lighting out of the maps.
+
+## Surface detail
+
+Use [detail helpers](pipeline/src/detail.rs) for effects tied to this mesh. Keep repeating grain, scales and fine cavities in the shared finish. Leave lighting and shadows to the renderer.
+
+1. **Bevel selected edges.** `bevel_edges(&mut bm, &rim_edges, 0.005, 1)?` offsets adjoining faces by 5 mm and returns generated face IDs. Use distinct live manifold edges, positive width in metres and a positive segment count. Start with one segment on manufactured rims. Inspect material boundaries and avoid intersecting offsets. Re-select edges after bevels, then finish UVs. Omit insignificant bevels at distance.
+2. **Choose wear receivers.** `edge_wear(&mut bm, &edges, distance, args)?` returns one weight per live vertex in iteration order. Only selected convex edges above `min_angle` seed wear. It fades along connected edges within the local distance in metres. `WearArgs` defaults to strength 1, threshold `35_f32.to_radians()`, variation 0.35 and seed 0. Strength and variation are in [0, 1]. Set `wear_color` on receiving materials. Avoid organic facets and large coarse faces where interpolation spreads wear too far.
+3. **Bake contact shading.** `bake_detail(&mut objects, distance, args, &wear)?` builds one world-space BVH over the positioned parts. Supply wear as `(object_index, weights)` pairs. It returns raw accessibility per object and vertex, from 0 blocked to 1 exposed. Deterministic hemisphere rays give nearby hits more weight, fading to zero at the maximum distance in metres. Strength in [0, 1] controls only the stored darkening. `DetailArgs` defaults to AO enabled, 12 samples, strength 0.5 and bias 0.0001 m. Use a positive sample count and a positive bias smaller than the ray distance and intended gaps. Start with low strength and short rays on clothing and fur. Increase samples for speckling.
+
+For example, after choosing the iron edges of a finished hoop, bake it with the wood so both contribute to occlusion. The hoop is object 1.
+
+```rust
+let weights = edge_wear(&mut bm, &iron_edges, 0.011, WearArgs {
+    strength: 0.7, variation: 0.6, ..Default::default()
+})?;
+let hoop = mesh_object("Hoop", &mut bm, &palette, None, false)?;
+let mut objects = vec![wood, hoop];
+let args = DetailArgs { bake_ao, samples: 16, ..Default::default() };
+bake_detail(&mut objects, 0.065, args, &[(1, weights)])?;
+```
+
+The optional GLB `_DETAIL` is a normalized unsigned-byte VEC4. R stores `1 - strength × (1 - accessibility)`, G stores wear, B is zero and A is one. The viewers mix the base colour toward `wearColor` in linear space, multiply by R and retain the maps and opacity. Engines may ignore both masks.
+
+Use `cargo run --release --locked -- --no-ao barrel` for quick iteration. It skips visibility rays, retains wear and texture cavities, sets accessibility to 1 and omits the attribute on objects without wear input. Rebuild with default shading for final review.
 
 ## Material package v1
 
-- Author colours and uniform PBR values with `pbr_material`. Blender slots are temporary authoring data. All material data, including assignments, belongs exclusively in `<stem>.materials.zip`. Never export material keys, vertex colours, texture images or fallback materials in the final GLBs.
+- Author colours and uniform PBR values with `pbr_material`. Material slots belong to the in-memory mesh. All material data, including assignments, belongs exclusively in `<stem>.materials.zip`. Never export material keys, vertex colours, texture images or fallback materials in the final GLBs.
 - Reuse stable, unique material names across LODs. Identical names must have identical definitions. Each mesh primitive must have a binding. A lower level can omit materials by omitting the corresponding geometry.
 - [pipeline/src/export.rs](pipeline/src/export.rs) writes a stored ZIP with deterministic timestamps. Its UTF-8 `manifest.json` has `version: 1` and three tables.
 
@@ -62,21 +210,68 @@ Each used finish currently writes three PNGs under `<finish>/`. Uniform material
 
 Both preview tools support optional sRGB `emission` maps. Current assets use uniform emission. Height is available to other renderers. Neither review tool implements parallax. When changing the format, update the writer, [index.html](index.html), [preview.py](preview.py) and tests together.
 
+## Build pipeline
+
+Use the [CLI](src/main.rs) for normal builds. With no names, `cargo run --release --locked` builds every registered recipe. Pass one or more stems to limit the build. For games and simulations, call the recipe directly to obtain mesh and material data without any files.
+
+[`export_lods(dir, stem, levels, create)`](pipeline/src/export.rs) returns `Vec<GLBStats>` in level order on success. It stages a fresh asset per level, validates the triangle counts, root transforms and bounds against LOD0 and writes one material ZIP. It backs up the previous family before replacing files, removes omitted levels on success and attempts rollback on publication errors. If rollback fails, preserve the reported backup directory. Publication spans multiple files, so wait for completion before reading them.
+
+| Lower-level helper | Use |
+| --- | --- |
+| `reset_scene()` | Returns an empty `Asset`. There is no global scene to clear |
+| `separate(&asset)?` | Returns geometry GLB bytes and a `Part` with materials, bindings and digest |
+| `write_glb(path, &asset)?` | Writes one GLB and returns its `Part`. Bypasses family validation |
+| `write_package(path, &parts)?` | Takes a `BTreeMap<String, Part>` keyed by original GLB filename |
+| `read_glb_json(&bytes)?` | Parses the JSON chunk from a GLB byte slice |
+| `glb_stats(path)?` | Reads triangles, material count, bytes and world bounds. Expect zero GLB materials |
+| `layout_signature(path)?` | Returns sorted root names and transforms for comparison with LOD0 |
+
 ## Verification
 
-Run these commands from the checkout. Substitute the affected model names as needed. Without asset arguments the CLI builds all six recipes.
+For an asset edit, build and inspect every affected level. For a shared change, add behavioural tests and rebuild all affected models. For documentation changes, check the commands, examples and links you edit.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --release --locked
-cargo run --release --locked -- barrel
+cargo run --release --locked
 git diff --check
 git status --short
 ```
 
-Use `cargo test -p blender` or `cargo test -p pipeline` for independent layer checks. Review the real exports in [index.html](index.html). Select one family’s GLBs and matching ZIP together. Compare close, distant, front, side and back views. Inspect transparent surfaces and check LOD transitions from the same camera.
+- Run `cargo test -p blender` or `cargo test -p pipeline` for isolated checks. Test winding before normal correction, adjacency and ID validity after topology changes, UV seams and world-space pivot invariants. Check [native builds](tests/native.rs), material bindings, masks, budget failures and publication rollback where relevant.
+- For port parity, `uv run python tools/compare_assets.py --strict` builds Rust and Blender exports in temporary directories and compares counts, object and material grouping, bounds and corresponding positions, normals and UVs. The full run requires matching recipe sets, currently six models and 21 LODs. An intentional change to an existing design may differ from its reference. Explain the expected differences and check the unaffected properties. Append names to check a subset. Use explicit topology fixtures for connectivity and triangle ordering.
+- Preserve the Python references in `assets/`, `lib/` and `surfaces/`. Never change a reference to make a comparison pass. A new Rust-only recipe has no Blender baseline. Report that gap and run focused comparisons on the existing models. Never silently skip missing files.
 
-For reference comparisons only, `uv run python tools/compare_assets.py --strict` rebuilds both implementations in temporary directories and checks counts, object and material grouping, bounds and corresponding vertex positions, normals and UVs. The full run requires matching Python and Rust recipe sets, currently six models and 21 LODs. Pass individual asset names after the flag for a focused check. This comparison does not establish identical connectivity or triangle ordering. Use explicit topology fixtures for those checks. The optional Blender review command `uv run python preview.py barrel` renders the existing output files, including Rust exports. Do not rebuild the Python asset over the Rust files before reviewing them.
+### Visual review
 
-Preserve the reference recipes in `assets/`, Python helpers in `lib/` and Python finishes in `surfaces/` while compatibility work continues. Do not make a Rust test pass by changing the reference to agree. When updating the README image, assemble the real LOD0 exports with their ZIPs. Keep display-only scaling in the studio render and disclose it in the caption.
+Open the local [viewer](index.html) with internet access for its libraries. Drop one asset’s GLBs and matching ZIP together. Orbit, zoom and switch LODs without moving the camera. Check close and distant views, especially gaps, ground contact, clipping, missing faces, grain direction, UV seams, transparency and dark joints.
+
+For repeatable comparison sheets, use [uv](https://docs.astral.sh/uv/) with the dependencies in [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) on a platform with a Blender 5.3.1 Python wheel. These tools are optional for native generation. **Build with Cargo first.** Running the Python recipe would overwrite the Rust exports.
+
+```sh
+uv run python preview.py barrel
+uv run python preview.py barrel --levels 0 4 --size 640 --samples 8
+```
+
+[preview.py](preview.py) checks each selected GLB’s digest, applies the ZIP and renders a Cycles row per level. The three-quarter, front, side and back columns reuse orthographic cameras fitted to the finest selected level. Defaults are all built levels, 384 pixels per view and four samples. Each invocation replaces `output/barrel.preview.png`. Inspect the actual sheet at full and reduced size. Compare against the saved baseline and note any checks you could not perform.
+
+### README images
+
+- For [the barrel comparison](docs/images/barrel-lods.png), build the default Rust barrel and run `uv run python preview.py barrel --size 256 --samples 12`. Inspect the PNG, verify both triangle counts and copy it to `docs/images/barrel-lods.png`.
+- For [the mammoth and barrel](docs/images/mammoth-and-barrel.jpg), build both models. Use `preview.assemble(path, manifest, archive)` with each LOD0 GLB and matching ZIP before importing both temporary GLBs into one Blender scene. Keep display scaling, lights and ground local to the render. Preserve source dimensions. Review the JPEG at README width and disclose the enlarged barrel in the caption.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| Unknown asset or unsupported level | Module declaration, CLI registry key, level list and recipe match arms |
+| Stale sheet or missing package | Build exit status, original names and matching GLB digests. Rerun the preview after a successful build |
+| No LOD selector | Select multiple levels of the same stem with their ZIP |
+| Stretched or rotating texture | Every UV0 corner, seam placement, local units and tile scale across levels |
+| Missing or dark faces | Winding, collapsed sections, slot order and backface culling. Compare with `--no-ao` to isolate contact shading |
+| Bounds or layout drift | Lost extrema, angular phase, names, transforms and pivots |
+| Over budget | Total cost across objects, repeated parts, angular resolution and icosphere subdivisions |
+| Different results on repeat builds | Unordered traversal, seeds, mutable globals and construction order |
+
+Keep this guide current when public signatures or workflows change.
