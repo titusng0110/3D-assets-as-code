@@ -1,68 +1,69 @@
 # 3D Assets as Code
 
-Build static 3D models for games, simulations and renders. Each model starts as a Python script. You can edit it yourself or describe a change to a coding agent, then turn the result around in your browser.
+Build static 3D models in Rust. Use them directly in a game or simulation, or export them to inspect in a browser. Generation runs headlessly, with no Blender installation, Python interpreter or GPU.
 
-![A shaggy mammoth with curved ivory tusks facing an oak barrel with worn iron hoops](docs/images/mammoth-and-barrel.jpg)
+![A shaggy mammoth beside an oak barrel with worn iron hoops](docs/images/mammoth-and-barrel.jpg)
 
-*Rendered in Blender from the [mammoth](assets/woolly_mammoth.py) and [barrel](assets/barrel.py) at their highest detail. The barrel is enlarged for the picture so you can see the grain and the wear on the hoops.*
-
-## Start with what you can see
-
-You don’t need a finished design in your head. Open an example, see what catches your eye and give your coding agent a note like this.
-
-> Make the barrel wider in the middle. Keep the lid the same size and make the iron look worn where it sticks out.
-
-The barrel script describes its shape as a series of heights and radii. The hoops follow that curve, so widening the middle also moves the iron into place. You can review the edit in Git, try a different shape or undo it.
-
-Blender runs in the background. You can build every example without an AI service or opening Blender’s interface.
+*Blender reference render of the [mammoth](src/assets/woolly_mammoth.rs) and [barrel](src/assets/barrel.rs) at their highest detail. The barrel is enlarged to show the grain.*
 
 ## Try the barrel
 
-Install [uv](https://docs.astral.sh/uv/), download or clone this repository and run these commands from its folder.
+Install [Rust with Cargo](https://rustup.rs/). From this folder, run
 
 ```sh
-uv run python assets/barrel.py
-uv run python preview.py barrel
+cargo run --release --locked -- barrel
 ```
 
-The first command sets up the dependencies and builds the model. The second renders a comparison sheet to `output/barrel.preview.png`. Open the PNG to see the same barrel from four angles at two levels of detail.
-
-To look around the model yourself, open the local [index.html](index.html) in a browser. Select these three files together in `output/` and drop them onto the page. Leave the ZIP closed.
+Open the local [index.html](index.html) in a browser. Drop these three files from `output/` onto the page together, leaving the ZIP closed.
 
 - `barrel_lod0.glb`
 - `barrel_lod4.glb`
 - `barrel.materials.zip`
 
-Drag to rotate and scroll to zoom. Switch from **LOD0** (2,176 triangles) to **LOD4** (544 triangles). Watch the rounded edges of the hoops as you switch, then zoom out to see how little difference they make at a distance. The viewer loads its libraries over the internet and reads the model files locally.
+Drag to rotate and scroll to zoom. Switch between the two levels of detail (LODs). At 2,176 triangles you can see the bevels on the iron hoops. At 544 triangles the barrel keeps its outline. The viewer loads its libraries online and reads your models locally.
 
-## Where the detail comes from
+Run `cargo run --release --locked` to build the full collection. You can also pass several names, such as `cargo run --release --locked -- siumai hunters_hut`.
 
-The mammoth’s coat shows how the pieces fit together. Large locks of wool give the animal its shaggy outline. A repeating texture draws the fine hairs along each lock. The build also measures how sheltered each point is, giving the gaps between overlapping locks a little extra darkness.
-
-| If you want to change… | Look in |
-| --- | --- |
-| The shape, pose or colour of one model | [assets/](assets/) |
-| A shared finish like wool, oak or iron | [surfaces/](surfaces/) |
-| How models are built, shaded and exported | [lib/](lib/) |
-
-For example, change the middle radius in `BODY_PROFILE` in [barrel.py](assets/barrel.py) from `0.385` to `0.420` and rerun the commands above. To work with a coding agent, open this repository in the agent and ask it to follow [AGENTS.md](AGENTS.md) when making your change.
-
-## Explore the models
-
-Use the script name in the build command and the name without `.py` in the preview command. Each level of detail (LOD) is a separate mesh. Lower numbers give you more detail for close views.
-
-| Model | What to look for | LODs |
+| Recipe | What to look for | LODs |
 | --- | --- | --- |
-| [Oak barrel](assets/barrel.py) | Cracked staves and worn iron rims | 0, 4 |
-| [Hunter’s hut](assets/hunters_hut.py) | Timber joints and layered thatch | 0, 2, 3, 4 |
-| [Woolly mammoth](assets/woolly_mammoth.py) | Overlapping locks, wrinkled hide and curved tusks | 0, 1, 2, 3, 4 |
-| [Jedi knight](assets/jedi_knight.py) | Woven robes, stitched trim and a brass buckle | 0, 3, 4 |
-| [Saphira](assets/saphira.py) | Raised sapphire scales and translucent wings | 0, 2, 3, 4 |
+| [barrel](src/assets/barrel.rs) | Cracked staves and worn iron rims | 0, 4 |
+| [hunters_hut](src/assets/hunters_hut.rs) | Timber joints and layered thatch | 0, 2, 3, 4 |
+| [woolly_mammoth](src/assets/woolly_mammoth.rs) | Overlapping locks, wrinkled hide and curved tusks | 0, 1, 2, 3, 4 |
+| [jedi_knight](src/assets/jedi_knight.rs) | Woven robes, stitched trim and a brass buckle | 0, 3, 4 |
+| [saphira](src/assets/saphira.rs) | Sapphire scales and translucent wings | 0, 2, 3, 4 |
+| [siumai](src/assets/siumai.rs) | Pleated dumplings and a bamboo steamer | 0, 2, 3 |
 
-## Using the models in another project
+## Make it yours
 
-Each **GLB** contains one level’s geometry and optional wear and exposure values. One **materials ZIP** contains the colours, textures and material assignments shared by all levels. Keep the ZIP with the GLBs from the same build.
+Start with what you can see. Edit the script yourself or open this repository in a coding agent and give it a note like this.
 
-A standard GLB importer will show the bare mesh. To see the finishes in your engine, your importer needs to apply the [material package](AGENTS.md#material-package-v1). The [browser viewer](index.html) and [Python preview](preview.py) show how. All models are static, with no skeletons or animations.
+> Make the barrel wider in the middle. Keep the lid the same size and make the iron look worn where it sticks out.
 
-[MIT License](LICENSE)
+The barrel recipe describes its shape as a series of heights and radii. Change the middle radius in `BODY_PROFILE` from `0.385` to `0.420`, then rebuild. The hoops follow the curve. Git lets you review the change and undo it.
+
+Shape and surface work together. The mammoth’s coat gets its outline from large locks of wool. A [repeating texture](pipeline/src/surfaces/mod.rs) draws individual hairs along each lock. The build measures how sheltered each point is to darken the gaps between locks.
+
+## Use a model in Rust
+
+Add `static_assets` as a path dependency pointing to this checkout. Each recipe returns an owned asset in memory. You can generate independent assets on worker threads.
+
+```rust
+use static_assets::assets::barrel;
+
+fn main() -> Result<(), String> {
+    let asset = barrel::create(4)?;
+    let mesh = &asset.objects[0].data;
+    println!("{} triangles", mesh.loop_triangles.len());
+    Ok(())
+}
+```
+
+Positions are in metres with Z up. Apply each object’s `matrix_world()` for world coordinates. Read the triangle’s corner indices for UVs and shading, and its polygon index for the material slot. Materials refer to finishes by name. The [pipeline](pipeline/src/lib.rs) provides the texture baker if you need the pixels.
+
+For file-based workflows, each GLB holds one level’s geometry and optional wear and exposure values. The ZIP holds the colours, material assignments and textures for every level. A conventional GLB importer shows bare geometry. See the [package format](AGENTS.md#material-package-v1) for applying the ZIP.
+
+## Port status
+
+The six recipes run natively. The [Blender API subset](blender/README.md) targets 5.3.1 and has known limits on topology, options and numerical ordering. Run `cargo test --workspace --release --locked` for native tests. The original Python recipes remain available for [reference comparisons](AGENTS.md#verification). They are independent of the Rust runtime.
+
+The original project carries the [MIT notice](LICENSE). The Rust engine includes Blender translations under [GPL-2.0-or-later](blender/COPYING). See the [source and license notes](blender/README.md#source-and-license) before integrating it.

@@ -1,0 +1,13 @@
+[workspace]
+members = ["blender","pipeline"]
+resolver = "2"
+
+[package]
+name = "static_assets"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pipeline = { path = "pipeline" }
+blender = { path = "blender" }
+glam = "0.30"
